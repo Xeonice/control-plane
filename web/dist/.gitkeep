@@ -1,0 +1,1 @@
+# Placeholder so `rust-embed` compiles on fresh checkouts before running `pnpm build` in `web/`.

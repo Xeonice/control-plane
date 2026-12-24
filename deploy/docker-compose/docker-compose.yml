@@ -1,0 +1,106 @@
+name: control-plane
+
+services:
+  cp-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-control_plane}
+      POSTGRES_USER: ${POSTGRES_USER:-cp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - cp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - cp_internal
+
+  cp-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    volumes:
+      - cp_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - cp_internal
+
+  cp-server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: control-plane:latest
+    restart: unless-stopped
+    depends_on:
+      cp-postgres:
+        condition: service_healthy
+      cp-redis:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: "0.0.0.0:8400"
+      STORE_MODE: "postgres"
+      EMBED_WORKER: "false"
+      CP_ENV_LABEL: ${CP_ENV_LABEL:-PROD}
+      DATABASE_URL: "postgres://${POSTGRES_USER:-cp}:${POSTGRES_PASSWORD}@cp-postgres:5432/${POSTGRES_DB:-control_plane}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@cp-redis:6379/0"
+      CP_MASTER_KEK: ${CP_MASTER_KEK:?Set CP_MASTER_KEK (32-byte base64 or hex) in .env}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Set INTERNAL_SERVICE_KEY in .env}
+      CP_SERVICE_KEYS: ${CP_SERVICE_KEYS:-}
+      BIFROST_ADMIN_URL: ${BIFROST_ADMIN_URL:-http://host.docker.internal:15000}
+      BIFROST_ADMIN_USER: ${BIFROST_ADMIN_USER:-admin}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-}
+      CP_BIFROST_BRIDGE_SECRET: ${CP_BIFROST_BRIDGE_SECRET:-}
+      BIFROST_HEALTH_URL: ${BIFROST_HEALTH_URL:-http://host.docker.internal:15021/healthz/ready}
+      FILEBASE_URL: ${FILEBASE_URL:-}
+      AGENT_PLATFORM_URL: ${AGENT_PLATFORM_URL:-}
+      MEM0_URL: ${MEM0_URL:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://cp.local,http://127.0.0.1:8400}
+    ports:
+      - "127.0.0.1:8400:8400"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - cp_internal
+
+  cp-worker:
+    image: control-plane:latest
+    entrypoint: ["/usr/local/bin/cp-worker"]
+    restart: unless-stopped
+    depends_on:
+      cp-postgres:
+        condition: service_healthy
+      cp-redis:
+        condition: service_healthy
+      cp-server:
+        condition: service_started
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-cp}:${POSTGRES_PASSWORD}@cp-postgres:5432/${POSTGRES_DB:-control_plane}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@cp-redis:6379/0"
+      CP_MASTER_KEK: ${CP_MASTER_KEK:?Set CP_MASTER_KEK in .env}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Set INTERNAL_SERVICE_KEY in .env}
+      BIFROST_ADMIN_URL: ${BIFROST_ADMIN_URL:-http://host.docker.internal:15000}
+      BIFROST_ADMIN_USER: ${BIFROST_ADMIN_USER:-admin}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-}
+      BIFROST_BRIDGE_SECRET: ${BIFROST_BRIDGE_SECRET:-}
+      FILEBASE_URL: ${FILEBASE_URL:-}
+      AGENT_PLATFORM_URL: ${AGENT_PLATFORM_URL:-}
+      MEM0_URL: ${MEM0_URL:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - cp_internal
+
+volumes:
+  cp_pgdata:
+  cp_redisdata:
+
+networks:
+  cp_internal:
+    driver: bridge

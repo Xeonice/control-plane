@@ -1,0 +1,6 @@
+apiVersion: v2
+name: control-plane
+description: Unified User Control Plane (Identity, 3-Layer RBAC, Ed25519 JWKS, Bifrost Takeover & Audit)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

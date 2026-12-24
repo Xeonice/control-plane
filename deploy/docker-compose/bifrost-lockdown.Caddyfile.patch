@@ -1,0 +1,35 @@
+# ============================================================================
+# READY-TO-APPLY NON-DESTRUCTIVE LOCKDOWN PATCH FOR LOCAL BIFROST (:15000)
+# Aligned with HANDOFF v1.1 (D-P0-1 & D-P0-2)
+# Target: <agent-gateway>/config/Caddyfile
+#
+# CRITICAL (D-P0-1):
+#   macOS host has no local `192.168.5.2` NIC; Colima/Lima forwards
+#   `192.168.5.2:15000 -> 127.0.0.1:15000`. Using BOTH host matcher AND
+#   `bind 127.0.0.1` blocks LAN/Tailscale direct access while allowing
+#   Colima k3s Control Plane pods to reach `:15000` cleanly!
+#
+# GATE (D-P0-2):
+#   Apply ONLY after Control Plane Console takes over Bifrost UI & MCP OAuth,
+#   and retire your direct Bifrost admin tunnel (e.g. `gateway-ui.example.com`) simultaneously.
+# ============================================================================
+
+http://127.0.0.1:15000, http://192.168.5.2:15000 {
+    bind 127.0.0.1
+
+    @blocked_metrics path /metrics /metrics/*
+    handle @blocked_metrics {
+        header Content-Type application/json
+        respond `{"error":"forbidden_on_admin_plane","message":"Prometheus metrics are isolated on :15020"}` 403
+    }
+
+    @missing_cp_secret not header X-CP-Bifrost-Bridge {$CP_BIFROST_BRIDGE_SECRET}
+    handle @missing_cp_secret {
+        header Content-Type application/json
+        respond `{"error":"direct_admin_blocked","message":"Use User Control Plane Admin Console"}` 403
+    }
+
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}

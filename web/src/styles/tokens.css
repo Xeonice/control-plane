@@ -1,0 +1,277 @@
+@import "tailwindcss";
+
+/* Kijun 3.4.0 Design Tokens (--ah-*) — Strict Monochrome + Semantic Status */
+:root,
+[data-theme="light"] {
+  --ah-bg-canvas: #fafafa;
+  --ah-bg-rail: #ffffff;
+  --ah-bg-surface: #ffffff;
+  --ah-bg-subtle: #f4f4f5;
+  --ah-bg-hover: #f0f0f2;
+  --ah-queue-selected-bg: #ebebeb;
+  --ah-queue-selected-fg: #171717;
+  --ah-border-subtle: #e5e5e7;
+  --ah-field-border: #d4d4d8;
+  --ah-text-primary: #171717;
+  --ah-text-secondary: #3f3f46;
+  --ah-text-muted: #666666;
+  --ah-button-bg: #171717;
+  --ah-button-fg: #ffffff;
+  --ah-button-hover: #2e2e2e;
+  --ah-focus-ring: #171717;
+  --ah-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.04);
+
+  /* Semantic Status (Strictly for status, risk, diff — NEVER brand decoration) */
+  --ah-status-success-fg: #15803d;
+  --ah-status-success-bg: #dcfce7;
+  --ah-status-warning-fg: #b45309;
+  --ah-status-warning-bg: #fef3c7;
+  --ah-status-danger-fg: #b91c1c;
+  --ah-status-danger-bg: #fee2e2;
+  --ah-status-info-fg: #1d4ed8;
+  --ah-status-info-bg: #dbeafe;
+
+  --ah-shell-h: 56px;
+  --ah-rail-width: 60px;
+  --ah-sidebar-width: 236px;
+  --ah-panel-radius: 12px;
+  --ah-btn-radius: 6px;
+  --ah-font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --ah-font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --ah-bg-canvas: #0a0a0a;
+  --ah-bg-rail: #0a0a0a;
+  --ah-bg-surface: #111111;
+  --ah-bg-subtle: #18181b;
+  --ah-bg-hover: #1f1f23;
+  --ah-queue-selected-bg: #262626;
+  --ah-queue-selected-fg: #ededed;
+  --ah-border-subtle: #242428;
+  --ah-field-border: #323238;
+  --ah-text-primary: #ededed;
+  --ah-text-secondary: #d4d4d8;
+  --ah-text-muted: #a1a1a1;
+  --ah-button-bg: #ededed;
+  --ah-button-fg: #0a0a0a;
+  --ah-button-hover: #d4d4d4;
+  --ah-focus-ring: #ededed;
+  --ah-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  --ah-status-success-fg: #4ade80;
+  --ah-status-success-bg: rgba(22, 163, 74, 0.16);
+  --ah-status-warning-fg: #fbbf24;
+  --ah-status-warning-bg: rgba(217, 119, 6, 0.16);
+  --ah-status-danger-fg: #f87171;
+  --ah-status-danger-bg: rgba(220, 38, 38, 0.16);
+  --ah-status-info-fg: #60a5fa;
+  --ah-status-info-bg: rgba(37, 99, 235, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--ah-bg-canvas);
+  color: var(--ah-text-primary);
+  font-family: var(--ah-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-num {
+  font-family: var(--ah-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ah-panel {
+  background: var(--ah-bg-surface);
+  border: 1px solid var(--ah-border-subtle);
+  border-radius: var(--ah-panel-radius);
+  box-shadow: var(--ah-panel-shadow);
+}
+
+.ah-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--ah-btn-radius);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  white-space: nowrap;
+}
+
+.ah-btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ah-btn:focus-visible,
+.ah-input:focus-visible,
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ah-focus-ring);
+  outline-offset: 2px;
+}
+
+.ah-btn-primary {
+  background: var(--ah-button-bg);
+  color: var(--ah-button-fg);
+  border: 1px solid transparent;
+}
+.ah-btn-primary:hover:not(:disabled) {
+  background: var(--ah-button-hover);
+}
+.ah-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ah-btn-secondary {
+  background: var(--ah-bg-surface);
+  color: var(--ah-text-primary);
+  border: 1px solid var(--ah-field-border);
+}
+.ah-btn-secondary:hover:not(:disabled) {
+  background: var(--ah-bg-hover);
+}
+
+.ah-btn-danger {
+  background: var(--ah-status-danger-fg);
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+.ah-btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.ah-btn-danger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ah-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: var(--ah-bg-surface);
+  color: var(--ah-text-primary);
+  border: 1px solid var(--ah-field-border);
+  border-radius: var(--ah-btn-radius);
+}
+.ah-input-sm {
+  height: 30px;
+  font-size: 12px;
+}
+
+.ah-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.ah-badge-neutral {
+  background: var(--ah-bg-subtle);
+  color: var(--ah-text-secondary);
+  border: 1px solid var(--ah-border-subtle);
+}
+.ah-badge-success {
+  background: var(--ah-status-success-bg);
+  color: var(--ah-status-success-fg);
+}
+.ah-badge-warning {
+  background: var(--ah-status-warning-bg);
+  color: var(--ah-status-warning-fg);
+}
+.ah-badge-danger {
+  background: var(--ah-status-danger-bg);
+  color: var(--ah-status-danger-fg);
+}
+.ah-badge-info {
+  background: var(--ah-status-info-bg);
+  color: var(--ah-status-info-fg);
+}
+
+.ah-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ah-text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.ah-nav-item:hover {
+  background: var(--ah-bg-hover);
+  color: var(--ah-text-primary);
+}
+.ah-nav-item[data-active="true"] {
+  background: var(--ah-queue-selected-bg);
+  color: var(--ah-queue-selected-fg);
+}
+.ah-nav-item[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--ah-text-primary);
+}
+
+.ah-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ah-table th {
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ah-text-muted);
+  border-bottom: 1px solid var(--ah-border-subtle);
+  background: var(--ah-bg-subtle);
+  white-space: nowrap;
+}
+.ah-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ah-border-subtle);
+  vertical-align: middle;
+}
+.ah-table tbody tr:hover {
+  background: var(--ah-bg-hover);
+}

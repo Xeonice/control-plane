@@ -1,0 +1,2804 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User Control Plane · 基准用户控制面架构评审报告</title>
+<style>
+  /* === Agent Harness Design Tokens (design-spec --ah-* W3C DTCG 2025.10) === */
+  :root, [data-theme="light"] {
+    --ah-bg-inset: #ECEFF4;
+    --ah-bg-canvas: #F8F9FB;
+    --ah-bg-surface: #FFFFFF;
+    --ah-bg-subtle: #F1F3F6;
+    --ah-bg-elevated: #FFFFFF;
+    --ah-text-primary: #111418;
+    --ah-text-secondary: #4B5563;
+    --ah-text-muted: #636E7B;
+    --ah-border-subtle: rgba(17, 20, 24, 0.08);
+    --ah-border-default: rgba(17, 20, 24, 0.14);
+    --ah-border-control: #828C99;
+    --ah-action-primary-bg: #111418;
+    --ah-action-primary-fg: #FFFFFF;
+    --ah-accent-solid: #2563EB;
+    --ah-accent-fg: #1D4ED8;
+    --ah-accent-subtle: #EFF6FF;
+    --ah-accent-border: #BFDBFE;
+    --ah-focus-ring: #2563EB;
+
+    --ah-success-fg: #15803D;
+    --ah-success-subtle: #F0FDF4;
+    --ah-success-border: #BBF7D0;
+    --ah-warning-fg: #B45309;
+    --ah-warning-subtle: #FFFBEB;
+    --ah-warning-border: #FDE68A;
+    --ah-danger-fg: #B91C1C;
+    --ah-danger-subtle: #FEF2F2;
+    --ah-danger-border: #FECACA;
+    --ah-info-fg: #0369A1;
+    --ah-info-subtle: #F0F9FF;
+    --ah-info-border: #BAE6FD;
+
+    --ah-agent-thinking-fg: #6D28D9;
+    --ah-agent-thinking-subtle: #F5F3FF;
+    --ah-agent-thinking-border: #DDD6FE;
+    --ah-agent-executing-fg: #0E7490;
+    --ah-agent-executing-subtle: #ECFEFF;
+    --ah-agent-executing-border: #A5F3FC;
+    --ah-agent-sandbox-fg: #047857;
+    --ah-agent-sandbox-subtle: #ECFDF5;
+    --ah-agent-sandbox-border: #A7F3D0;
+
+    --ah-shadow-sm: 0 1px 2px rgba(17, 20, 24, 0.05);
+    --ah-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --ah-font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --ah-bg-inset: #0A0C0F;
+    --ah-bg-canvas: #0D0F12;
+    --ah-bg-surface: #14171C;
+    --ah-bg-subtle: #1B1F26;
+    --ah-bg-elevated: #222730;
+    --ah-text-primary: #F0F3F6;
+    --ah-text-secondary: #A6B0BD;
+    --ah-text-muted: #8792A0;
+    --ah-border-subtle: rgba(240, 243, 246, 0.07);
+    --ah-border-default: rgba(240, 243, 246, 0.12);
+    --ah-border-control: #646F7E;
+    --ah-action-primary-bg: #F0F3F6;
+    --ah-action-primary-fg: #0B0D10;
+    --ah-accent-solid: #3B82F6;
+    --ah-accent-fg: #60A5FA;
+    --ah-accent-subtle: rgba(59, 130, 246, 0.16);
+    --ah-accent-border: rgba(96, 165, 250, 0.35);
+    --ah-focus-ring: #60A5FA;
+
+    --ah-success-fg: #4ADE80;
+    --ah-success-subtle: rgba(34, 197, 94, 0.14);
+    --ah-success-border: rgba(74, 222, 128, 0.30);
+    --ah-warning-fg: #FBBF24;
+    --ah-warning-subtle: rgba(245, 158, 11, 0.14);
+    --ah-warning-border: rgba(251, 191, 36, 0.30);
+    --ah-danger-fg: #F87171;
+    --ah-danger-subtle: rgba(239, 68, 68, 0.15);
+    --ah-danger-border: rgba(248, 113, 113, 0.32);
+    --ah-info-fg: #38BDF8;
+    --ah-info-subtle: rgba(14, 165, 233, 0.14);
+    --ah-info-border: rgba(56, 189, 248, 0.30);
+
+    --ah-agent-thinking-fg: #A78BFA;
+    --ah-agent-thinking-subtle: rgba(139, 92, 246, 0.15);
+    --ah-agent-thinking-border: rgba(167, 139, 250, 0.32);
+    --ah-agent-executing-fg: #22D3EE;
+    --ah-agent-executing-subtle: rgba(6, 182, 212, 0.14);
+    --ah-agent-executing-border: rgba(34, 211, 238, 0.30);
+    --ah-agent-sandbox-fg: #34D399;
+    --ah-agent-sandbox-subtle: rgba(16, 185, 129, 0.14);
+    --ah-agent-sandbox-border: rgba(52, 211, 153, 0.30);
+
+    --ah-shadow-sm: none;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--ah-bg-canvas);
+    color: var(--ah-text-primary);
+    font-family: var(--ah-font-sans);
+    font-size: 14.5px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible, a:focus-visible, input:focus-visible {
+    outline: 2px solid var(--ah-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .num, .mono {
+    font-family: var(--ah-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* === Topbar (design-spec 48px unified bar) === */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: 52px;
+    background: var(--ah-bg-surface);
+    border-bottom: 1px solid var(--ah-border-default);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--ah-action-primary-bg);
+    color: var(--ah-action-primary-fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    border: 1px solid var(--ah-border-default);
+    background: var(--ah-bg-subtle);
+    color: var(--ah-text-secondary);
+    white-space: nowrap;
+  }
+  .pill-ok { background: var(--ah-success-subtle); color: var(--ah-success-fg); border-color: var(--ah-success-border); }
+  .pill-warn { background: var(--ah-warning-subtle); color: var(--ah-warning-fg); border-color: var(--ah-warning-border); }
+  .pill-danger { background: var(--ah-danger-subtle); color: var(--ah-danger-fg); border-color: var(--ah-danger-border); }
+  .pill-info { background: var(--ah-info-subtle); color: var(--ah-info-fg); border-color: var(--ah-info-border); }
+  .pill-accent { background: var(--ah-accent-subtle); color: var(--ah-accent-fg); border-color: var(--ah-accent-border); }
+  .pill-sandbox { background: var(--ah-agent-sandbox-subtle); color: var(--ah-agent-sandbox-fg); border-color: var(--ah-agent-sandbox-border); }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--ah-border-default);
+    background: var(--ah-bg-surface);
+    color: var(--ah-text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .btn:hover { background: var(--ah-bg-subtle); }
+  .btn-primary {
+    background: var(--ah-action-primary-bg);
+    color: var(--ah-action-primary-fg);
+    border-color: var(--ah-action-primary-bg);
+  }
+  .btn-primary:hover { opacity: 0.9; background: var(--ah-action-primary-bg); }
+
+  /* === Container & Hero === */
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 24px 24px 64px;
+  }
+
+  .hero {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    padding: 22px 24px;
+    margin-bottom: 18px;
+    box-shadow: var(--ah-shadow-sm);
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 22px;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+  .hero-lead {
+    margin: 0 0 14px;
+    color: var(--ah-text-secondary);
+    font-size: 14.5px;
+  }
+  .hero-lead strong { color: var(--ah-text-primary); }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .kpi {
+    background: var(--ah-bg-subtle);
+    border: 1px solid var(--ah-border-subtle);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+  .kpi-label { font-size: 12px; color: var(--ah-text-muted); }
+  .kpi-val { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11.5px; color: var(--ah-text-secondary); margin-top: 2px; }
+
+  /* === Tabs Bar === */
+  .tabs-bar {
+    position: sticky;
+    top: 52px;
+    z-index: 30;
+    background: var(--ah-bg-canvas);
+    border-bottom: 1px solid var(--ah-border-default);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    margin-bottom: 22px;
+    padding-top: 4px;
+  }
+  .tab-btn {
+    appearance: none;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 9px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ah-text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab-btn:hover { color: var(--ah-text-primary); background: var(--ah-bg-subtle); border-radius: 6px 6px 0 0; }
+  .tab-btn.active { color: var(--ah-accent-fg); border-bottom-color: var(--ah-accent-solid); font-weight: 600; }
+
+  /* === Panels & Cards === */
+  .panel { display: none; }
+  .panel.active { display: block; }
+  body.expand-all .panel { display: block; margin-bottom: 42px; padding-bottom: 28px; border-bottom: 2px dashed var(--ah-border-default); }
+  body.expand-all #topo-k8s, body.expand-all #topo-macmini { display: block !important; }
+
+  .section-title {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 24px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-title:first-child { margin-top: 0; }
+
+  .callout {
+    background: var(--ah-accent-subtle);
+    border: 1px solid var(--ah-accent-border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    color: var(--ah-text-primary);
+  }
+  .callout-title {
+    font-weight: 600;
+    color: var(--ah-accent-fg);
+    margin-bottom: 4px;
+    font-size: 13.5px;
+  }
+
+  .card {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    padding: 16px 18px;
+    box-shadow: var(--ah-shadow-sm);
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+
+  /* === Tables (design-spec compact) === */
+  .table-wrap {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    overflow-x: auto;
+    margin-bottom: 16px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--ah-border-subtle);
+    vertical-align: top;
+  }
+  th {
+    background: var(--ah-bg-subtle);
+    color: var(--ah-text-secondary);
+    font-weight: 600;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* === SVG Diagram Box === */
+  .svg-box {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    padding: 16px;
+    overflow-x: auto;
+    margin-bottom: 16px;
+  }
+  .svg-box svg { width: 100%; height: auto; display: block; }
+
+  /* === Interactive Role Simulator === */
+  .sim-layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .role-list {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .role-item {
+    appearance: none;
+    text-align: left;
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 9px 10px;
+    cursor: pointer;
+    color: var(--ah-text-primary);
+    font-family: inherit;
+  }
+  .role-item:hover { background: var(--ah-bg-subtle); }
+  .role-item.active {
+    background: var(--ah-accent-subtle);
+    border-color: var(--ah-accent-border);
+  }
+  .role-name { font-weight: 600; font-size: 13.5px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .role-sub { font-size: 11.5px; color: var(--ah-text-muted); margin-top: 2px; }
+
+  .sim-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 14px;
+    background: var(--ah-bg-subtle);
+    border: 1px solid var(--ah-border-subtle);
+    border-radius: 6px;
+    margin-bottom: 14px;
+    align-items: center;
+  }
+  .toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-label input { accent-color: var(--ah-accent-solid); width: 15px; height: 15px; }
+
+  .svc-card {
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 8px;
+    padding: 13px 14px;
+  }
+  .svc-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--ah-border-subtle);
+  }
+  .svc-title { font-weight: 600; font-size: 13.5px; }
+  .perm-ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+  .perm-li { display: flex; align-items: flex-start; gap: 7px; }
+  .dot-ok { color: var(--ah-success-fg); font-weight: 700; }
+  .dot-no { color: var(--ah-danger-fg); font-weight: 700; }
+  .dot-warn { color: var(--ah-warning-fg); font-weight: 700; }
+
+  .code-well {
+    background: var(--ah-bg-inset);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 6px;
+    padding: 12px 14px;
+    font-family: var(--ah-font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    overflow-x: auto;
+    white-space: pre;
+    color: var(--ah-text-primary);
+    margin: 0;
+  }
+
+  /* === Interactive Story Stepper ("张三的一天") === */
+  .stepper-nav {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .step-pill {
+    appearance: none;
+    background: var(--ah-bg-surface);
+    border: 1px solid var(--ah-border-default);
+    border-radius: 6px;
+    padding: 9px 10px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--ah-text-primary);
+    font-family: inherit;
+  }
+  .step-pill:hover { background: var(--ah-bg-subtle); }
+  .step-pill.active {
+    background: var(--ah-accent-subtle);
+    border-color: var(--ah-accent-solid);
+  }
+  .step-idx { font-size: 11px; color: var(--ah-text-muted); font-family: var(--ah-font-mono); }
+  .step-lbl { font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+
+  .story-nodes {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin: 14px 0;
+  }
+  .s-node {
+    border: 1px solid var(--ah-border-default);
+    background: var(--ah-bg-subtle);
+    border-radius: 6px;
+    padding: 10px;
+    opacity: 0.45;
+    transition: all 0.16s ease;
+  }
+  .s-node.lit {
+    opacity: 1;
+    background: var(--ah-bg-surface);
+    border-color: var(--ah-accent-solid);
+    box-shadow: 0 0 0 1px var(--ah-accent-border);
+  }
+  .s-node.lit-danger {
+    opacity: 1;
+    background: var(--ah-danger-subtle);
+    border-color: var(--ah-danger-fg);
+  }
+  .s-node-name { font-weight: 600; font-size: 12.5px; }
+  .s-node-act { font-size: 11.5px; color: var(--ah-text-secondary); margin-top: 4px; }
+
+  /* === Responsive & Print === */
+  @media (max-width: 960px) {
+    .kpi-row, .grid-4, .stepper-nav, .story-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3, .grid-2, .sim-layout { grid-template-columns: 1fr; }
+  }
+  @media print {
+    .topbar, .tabs-bar { display: none !important; }
+    .panel { display: block !important; }
+    #topo-k8s, #topo-macmini { display: block !important; }
+    body { background: #fff; color: #111; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Topbar -->
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">CP</span>
+    <span class="brand-title">User Control Plane · 基准用户控制面架构评审</span>
+    <span class="pill pill-ok">设计定稿</span>
+    <span class="pill pill-info">dsh-project-dep</span>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn" id="btn-expand" type="button" title="展开所有章节以便浏览或打印 PDF">展开全部 / 打印</button>
+    <button class="btn" id="btn-theme" type="button" title="切换 Light / Dark 双主题">切换暗色</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- Hero -->
+  <section class="hero">
+    <h1>基准用户控制面：集中接管 4 大服务的账号、角色与 RBAC 权限</h1>
+    <p class="hero-lead">
+      <strong>大白话一句话：</strong>把 <strong>agent-platform</strong>（云端沙箱）、<strong>filebase</strong>（项目档案室）、<strong>mem0</strong>（团队共享记忆）和本机 <strong>bifrost</strong>（大模型与 MCP 网关）里分散或缺失的用户权限，全部收口到唯一的「总人事部 + 防伪门禁卡中心」——<strong>入职一键四端开通，改权实时生效，离职 1 秒全网断电</strong>。
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+      <span class="pill">本地账密(Argon2id+MFA) + OIDC/OAuth2/LDAP</span>
+      <span class="pill">三层作用域：Platform → Tenant → Project</span>
+      <span class="pill">Ed25519 JWKS 非对称签票</span>
+      <span class="pill pill-sandbox">Agent 权限衰减铁律</span>
+      <span class="pill pill-accent">Bifrost OSS v2.9.1 双平面全接管</span>
+      <span class="pill">Rust (Axum+SQLx+PG16+Redis7) + React SPA</span>
+    </div>
+    <div class="kpi-row">
+      <div class="kpi">
+        <div class="kpi-label">统管核心服务</div>
+        <div class="kpi-val">4 套</div>
+        <div class="kpi-sub">agent-platform · filebase · mem0 · bifrost</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">统一数据库真源</div>
+        <div class="kpi-val">15 张表</div>
+        <div class="kpi-sub">PG 16 + 月分区不可变审计 + Outbox</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">开箱即用基准角色</div>
+        <div class="kpi-val">7 个角色</div>
+        <div class="kpi-sub">支持租户自定义 + 显式 Deny + 策略模板</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">撤权全网拦截延迟</div>
+        <div class="kpi-val">&lt; 1 秒</div>
+        <div class="kpi-sub">Redis authz_epoch + Outbox 4 路并发吊销</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tabs Navigation -->
+  <nav class="tabs-bar" role="tablist" aria-label="架构报告章节">
+    <button class="tab-btn active" role="tab" data-tab="overview">1. 一图看懂</button>
+    <button class="tab-btn" role="tab" data-tab="simulator">2. 权限模拟器</button>
+    <button class="tab-btn" role="tab" data-tab="story">3. 张三的一天</button>
+    <button class="tab-btn" role="tab" data-tab="control-loops">4. 改造与闭环</button>
+    <button class="tab-btn" role="tab" data-tab="ddd">5. DDD 实体图 ★</button>
+    <button class="tab-btn" role="tab" data-tab="services">6. 四服务清单</button>
+    <button class="tab-btn" role="tab" data-tab="data-sec">7. 数据与安全</button>
+    <button class="tab-btn" role="tab" data-tab="deploy">8. 部署与演进</button>
+  </nav>
+
+  <!-- ==================== TAB 1: OVERVIEW ==================== -->
+  <section class="panel active" id="tab-overview">
+    <div class="callout">
+      <div class="callout-title">先说人话：为什么现在必须建这个控制面？</div>
+      我们实查了工作区 4 套系统的代码与本机 Bifrost 数据库，发现最致命的 4 个窟窿：① <strong>agent-platform</strong> 只有开发口令/扁平 JWT，没有角色和工作区隔离，所有沙箱共用一把全局超级 Bifrost Key；② <strong>filebase</strong> 已按纯引擎设计好，正等上层控制面给它发门票和吊销信号；③ <strong>mem0</strong> 只有粗糙的 <code>role==admin</code> 开关；④ 本机 <strong>Bifrost OSS v2.9.1</strong> 开源版没有用户/RBAC，<code>:15000</code> 只有单一超管密码，无法按人限制模型和敏感 MCP（如 <code>mac_host_monitor</code>）。
+    </div>
+
+    <h2 class="section-title">全局架构拓扑图（总控钢印 + 四端纯执行）</h2>
+    <div class="svg-box">
+      <svg viewBox="0 0 1040 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="User Control Plane 全局架构图">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-text-muted)"/>
+          </marker>
+          <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-accent-solid)"/>
+          </marker>
+        </defs>
+
+        <!-- Clients Row -->
+        <rect x="20" y="16" width="300" height="58" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)"/>
+        <text x="170" y="40" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ah-text-primary)">统一管理台 SPA &amp; DSH 工作台</text>
+        <text x="170" y="59" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">遵循 design-spec --ah-* 双主题 · 共享登录态</text>
+
+        <rect x="370" y="16" width="300" height="58" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)"/>
+        <text x="520" y="40" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ah-text-primary)">本地 CLI / 开发工具</text>
+        <text x="520" y="59" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">dsh · Claude Code · Codex (PAT + 个人隔离 VK)</text>
+
+        <rect x="720" y="16" width="300" height="58" rx="8" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="870" y="40" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ah-agent-sandbox-fg)">OpenKruise 云端沙箱 Pod</text>
+        <text x="870" y="59" text-anchor="middle" font-size="11" fill="var(--ah-text-secondary)">零东西向隔离 · 权限衰减三件套 + 隔离 VK</text>
+
+        <!-- Control Plane Center Box -->
+        <rect x="20" y="114" width="1000" height="134" rx="10" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="38" y="138" font-size="14" font-weight="700" fill="var(--ah-accent-fg)">User Control Plane（唯一身份与 RBAC 真源 · Rust Axum + PG 16 + Redis 7）</text>
+
+        <rect x="38" y="152" width="176" height="80" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="126" y="175" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ah-text-primary)">认证中心 AuthN</text>
+        <text x="126" y="194" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">本地 Argon2id + MFA</text>
+        <text x="126" y="210" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">OIDC / OAuth2 / LDAP</text>
+        <text x="126" y="224" text-anchor="middle" font-size="10.5" fill="var(--ah-text-muted)">PAT &amp; 服务账号</text>
+
+        <rect x="230" y="152" width="188" height="80" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="324" y="175" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ah-text-primary)">三层 RBAC 裁决引擎</text>
+        <text x="324" y="194" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">Platform → Tenant → Project</text>
+        <text x="324" y="210" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">显式 Deny 一票否决</text>
+        <text x="324" y="224" text-anchor="middle" font-size="10.5" fill="var(--ah-agent-sandbox-fg)">Agent 权限衰减交集</text>
+
+        <rect x="434" y="152" width="182" height="80" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="525" y="175" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ah-text-primary)">Ed25519 签票钢印</text>
+        <text x="525" y="194" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">/.well-known/jwks.json</text>
+        <text x="525" y="210" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">Session / Cap / Sandbox 票</text>
+        <text x="525" y="224" text-anchor="middle" font-size="10.5" fill="var(--ah-text-muted)">下游公钥 0.1ms 验签</text>
+
+        <rect x="632" y="152" width="188" height="80" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="726" y="175" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ah-text-primary)">治理编排与撤权广播</text>
+        <text x="726" y="194" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">PG Outbox + 5min 对账</text>
+        <text x="726" y="210" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">Bifrost Proxy &amp; VK 同步</text>
+        <text x="726" y="224" text-anchor="middle" font-size="10.5" fill="var(--ah-danger-fg)">Redis authz_epoch &lt;1s 封禁</text>
+
+        <rect x="836" y="152" width="166" height="80" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="919" y="175" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ah-text-primary)">不可变审计中心</text>
+        <text x="919" y="194" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">月分区只追加审计表</text>
+        <text x="919" y="210" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">Before/After Diff 快照</text>
+        <text x="919" y="224" text-anchor="middle" font-size="10.5" fill="var(--ah-text-muted)">汇聚 4 端审计回流</text>
+
+        <!-- Arrows Top -> CP -->
+        <line x1="170" y1="74" x2="170" y2="112" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <line x1="520" y1="74" x2="520" y2="112" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <line x1="870" y1="74" x2="870" y2="112" stroke="var(--ah-text-muted)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+
+        <!-- 4 Downstream Services -->
+        <rect x="20" y="300" width="234" height="122" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="36" y="324" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">1. agent-platform</text>
+        <text x="36" y="344" font-size="11.5" fill="var(--ah-text-secondary)">hub-server (:3100) + apps/hub</text>
+        <text x="36" y="366" font-size="11.5" fill="var(--ah-text-muted)">• 验 Ed25519 JWKS + 路由 RBAC</text>
+        <text x="36" y="384" font-size="11.5" fill="var(--ah-text-muted)">• 启沙箱动态领三件套与隔离 VK</text>
+        <text x="36" y="402" font-size="11.5" fill="var(--ah-danger-fg)">• 冻结自动踢 WS + 暂停沙箱</text>
+
+        <rect x="276" y="300" width="234" height="122" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="292" y="324" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">2. filebase (纯引擎)</text>
+        <text x="292" y="344" font-size="11.5" fill="var(--ah-text-secondary)">RustFS + Collabora WOPI + GPU</text>
+        <text x="292" y="366" font-size="11.5" fill="var(--ah-text-muted)">• 认 Trusted 头 + Capability JWT</text>
+        <text x="292" y="384" font-size="11.5" fill="var(--ah-text-muted)">• 强执行 7 项 caps + 水印 DLP</text>
+        <text x="292" y="402" font-size="11.5" fill="var(--ah-danger-fg)">• /internal/tokens/revoke 秒拉黑</text>
+
+        <rect x="532" y="300" width="234" height="122" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="548" y="324" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">3. mem0 / viking-bridge</text>
+        <text x="548" y="344" font-size="11.5" fill="var(--ah-text-secondary)">OpenViking PG+S3 + 离线精排</text>
+        <text x="548" y="366" font-size="11.5" fill="var(--ah-text-muted)">• 验 Memory Cap JWT / Gateway</text>
+        <text x="548" y="384" font-size="11.5" fill="var(--ah-text-muted)">• personal/workspace/team 细控</text>
+        <text x="548" y="402" font-size="11.5" fill="var(--ah-text-muted)">• 提案审批与 Seed 权限收口</text>
+
+        <rect x="788" y="300" width="232" height="122" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)"/>
+        <text x="804" y="324" font-size="13.5" font-weight="700" fill="var(--ah-warning-fg)">4. 本机 Bifrost OSS v2.9.1</text>
+        <text x="804" y="344" font-size="11.5" fill="var(--ah-text-secondary)">launchd · :15000 收口 / :8088 数据面</text>
+        <text x="804" y="366" font-size="11.5" fill="var(--ah-text-primary)">• :15000 锁回环，走总控 RBAC 代理</text>
+        <text x="804" y="384" font-size="11.5" fill="var(--ah-text-primary)">• 自动同步 Customer→Team→VK</text>
+        <text x="804" y="402" font-size="11.5" fill="var(--ah-text-primary)">• 模型/MCP 工具白名单 + 每人 OAuth</text>
+
+        <!-- Arrows CP -> 4 Services -->
+        <line x1="137" y1="248" x2="137" y2="298" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <line x1="393" y1="248" x2="393" y2="298" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <line x1="649" y1="248" x2="649" y2="298" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <line x1="904" y1="248" x2="904" y2="298" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+        <rect x="295" y="262" width="450" height="22" rx="11" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="520" y="277" text-anchor="middle" font-size="11.5" fill="var(--ah-text-secondary)">JWKS 公钥本地验签 · 秒级撤权广播 · Outbox 策略同步 · 审计回流</text>
+      </svg>
+    </div>
+
+    <h2 class="section-title">三层统一作用域：一次建项目，四端自动对齐</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>控制面统一层级</th>
+            <th>大白话类比</th>
+            <th>agent-platform 映射</th>
+            <th>filebase 映射</th>
+            <th>mem0 (OpenViking) 映射</th>
+            <th>本机 bifrost 映射</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Platform（全局层）</strong></td>
+            <td>整个园区总物业</td>
+            <td>全局 WarmPool / 集群大盘</td>
+            <td>GPU 解析器 / 系统维护</td>
+            <td>嵌入与精排引擎运维</td>
+            <td><code>:15000</code> 上游厂商 API Key、全局 MCP Server 注册</td>
+          </tr>
+          <tr>
+            <td><strong>Tenant（租户层）</strong></td>
+            <td>入驻的某家公司</td>
+            <td><code>tenant_id</code> 隔离境界</td>
+            <td><code>tenant_id</code>（租户内去重）</td>
+            <td><code>X-OpenViking-Account</code> + <code>team</code> 公共记忆</td>
+            <td><strong>Bifrost Customer</strong>（租户总预算与限流）</td>
+          </tr>
+          <tr>
+            <td><strong>Project（项目空间）</strong></td>
+            <td>具体项目组（如支付重构）</td>
+            <td><strong><code>workspace_id</code></strong>（共享代码卷与 <code>busy_fork</code>）</td>
+            <td><strong><code>project_id</code></strong>（目录树与默认 DLP 水印）</td>
+            <td><strong><code>workspace</code> 记忆</strong>（<code>t:{tid}:w:{pid}</code>）</td>
+            <td><strong>Bifrost Team</strong>（挂在 Customer 下的项目预算池）</td>
+          </tr>
+          <tr>
+            <td><strong>Principal（个人/服务）</strong></td>
+            <td>员工或自动化机器人</td>
+            <td><code>owner_principal_id</code> + 衰减沙箱票</td>
+            <td><code>actor_id</code>（编辑锁与动态水印姓名）</td>
+            <td><code>personal</code> 个人记忆（<code>t:{tid}:u:{uid}</code>）</td>
+            <td><strong>独立隔离 Virtual Key</strong>（模型/MCP 白名单 + 每人 OAuth）</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 class="section-title">已锁定核心架构决策（ADR-001 ~ ADR-008）</h2>
+    <div class="grid-2">
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:6px;">ADR-001 ~ ADR-004 · 身份与签票底座</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>唯一真源</strong>：4 个下辖服务零自建用户/角色表，彻底终结权限分裂。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>本地 + 联合双登录</strong>：断网可跑 Argon2id + TOTP MFA + PAT，联网直连企业 OIDC/OAuth2/LDAP。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>三层模型</strong>：Platform → Tenant → Project 一套 UUID 贯通 4 端。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>Ed25519 非对称 JWKS</strong>：总控独占私钥钢印，下游仅存公钥 0.1ms 验签，单点被黑也造不出假票。</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:6px;">ADR-005 ~ ADR-008 · 治理与工程落脚</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>Agent 权限衰减铁律</strong>：沙箱永远只是主人权限的子集，且锁死在当前挂载项目内。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>Bifrost OSS 双平面全接管</strong>：锁死 <code>:15000</code> 走总控代理 + 自动编排隔离 VK，零商业授权成本。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>秒级撤权闭环</strong>：Redis <code>authz_epoch</code> + Outbox 4 路并发吊销 + 5min 漂移自愈。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>全栈同构</strong>：Rust 单静态二进制 + React 19 SPA（100% 遵循 <code>design-spec</code>）。</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: INTERACTIVE ROLE SIMULATOR ==================== -->
+  <section class="panel" id="tab-simulator">
+    <div class="callout">
+      <div class="callout-title">交互体验：选一个角色，直接看它在 4 个服务里到底能干嘛！</div>
+      不需要背几十个英文权限码——在左侧点选任意一个基准角色，再试试勾选<strong>「模拟沙箱 Agent 运行时（自动衰减）」</strong>或<strong>「叠加显式 Deny 禁下载」</strong>，右侧会实时算出 4 个服务的最终放行/拦截效果，以及控制面实际签发的门票与 Bifrost 策略预览。
+    </div>
+
+    <div class="sim-layout">
+      <div class="role-list" id="role-list" aria-label="选择基准角色"></div>
+
+      <div>
+        <div class="sim-controls">
+          <strong style="font-size:13px;">模拟条件：</strong>
+          <label class="toggle-label">
+            <input type="checkbox" id="chk-agent">
+            <span>模拟 <strong>沙箱 Agent 运行时</strong>（触发权限衰减铁律：剥离管理权 + 锁死当前项目）</span>
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="chk-deny-dl">
+            <span>叠加 <strong>显式 Deny：禁止下载原文件</strong>（验证 Deny 一票否决）</span>
+          </label>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;" id="role-summary"></div>
+
+        <div class="grid-2" style="margin-bottom:14px;" id="role-services"></div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:13.5px;">控制面实时裁决产物预览（下发给 Filebase / Memory / Bifrost 的真实结构）</strong>
+            <span class="pill pill-info mono" id="sim-badge">human · Ed25519</span>
+          </div>
+          <pre class="code-well" id="sim-json"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3: INTERACTIVE STORY ("张三的一天") ==================== -->
+  <section class="panel" id="tab-story">
+    <div class="callout">
+      <div class="callout-title">用「张三的一天」走一遍真实场景（点击下方任意一幕）</div>
+      假设甲公司（<code>tenant_acme</code>）的租户管理员李敏，给新入职的研发工程师<strong>张三</strong>分配了「支付重构项目」的 <code>project_member</code> 角色。点击每一步，看看背后 5 个服务是怎么严丝合缝配合的。
+    </div>
+
+    <div class="stepper-nav" id="stepper-nav"></div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <div>
+          <span class="pill pill-accent mono" id="st-badge">第 1 幕</span>
+          <h3 style="margin:6px 0 0;font-size:17px;" id="st-title"></h3>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="st-prev" type="button">← 上一幕</button>
+          <button class="btn btn-primary" id="st-next" type="button">下一幕 →</button>
+        </div>
+      </div>
+      <p style="margin:0 0 12px;color:var(--ah-text-secondary);font-size:14px;" id="st-desc"></p>
+
+      <div class="story-nodes" id="st-nodes"></div>
+
+      <div class="grid-2" style="margin-top:12px;">
+        <div style="background:var(--ah-bg-subtle);border-radius:6px;padding:12px;">
+          <div style="font-weight:600;font-size:12.5px;margin-bottom:6px;">这一步实际传递的凭证 / 指令</div>
+          <pre class="code-well" id="st-payload" style="font-size:11.5px;"></pre>
+        </div>
+        <div style="background:var(--ah-success-subtle);border:1px solid var(--ah-success-border);border-radius:6px;padding:12px;" id="st-why-box">
+          <div style="font-weight:600;font-size:12.5px;margin-bottom:6px;color:var(--ah-success-fg);" id="st-why-title">为什么这样设计安全又好用？</div>
+          <div style="font-size:13px;color:var(--ah-text-primary);" id="st-why"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB: CONTROL LOOPS & DOWNSTREAM REFACTORING ==================== -->
+  <section class="panel" id="tab-control-loops">
+    <div class="callout">
+      <div class="callout-title">先搞清楚两件事：① 下层 4 个系统到底改多少？② 改完后控制面靠什么遥控下级？</div>
+      下层改造是一次性的“换装统一智能门锁（<code>cp-auth-sdk</code>）+ 应急断电盒（<code>/internal/auth/revoke</code>）”；改完后，<code>control-plane</code> 通过 <strong>① 入口发证、② 声明式编排下发、③ 管理面代理收口、④ 秒级紧急拉闸、⑤ 5 分钟巡检自愈</strong> 5 大抓手牢牢控制 4 端，而且日常推理/文件/记忆数据面 0 绕路、不拖慢业务。
+    </div>
+
+    <h2 class="section-title">交互演练：在控制面点一个按钮，看 5 大抓手与 4 个下级如何联动 ★</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;" id="ctrl-actions"></div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <strong style="font-size:15.5px;" id="ctrl-title"></strong>
+          <div style="font-size:13px;color:var(--ah-text-secondary);margin-top:2px;" id="ctrl-desc"></div>
+        </div>
+        <span class="pill pill-ok mono" id="ctrl-sla"></span>
+      </div>
+
+      <div style="font-size:12px;font-weight:600;color:var(--ah-text-muted);margin-bottom:6px;">触发的控制面抓手（亮起项）：</div>
+      <div class="story-nodes" style="margin:0 0 14px;" id="ctrl-loops"></div>
+
+      <div style="font-size:12px;font-weight:600;color:var(--ah-text-muted);margin-bottom:6px;">4 个下级服务各自执行的精确动作：</div>
+      <div class="grid-2" id="ctrl-reactions"></div>
+    </div>
+
+    <h2 class="section-title">下层 4 个系统精确改造清单（改什么 vs 哪些坚决不动）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>下级服务</th>
+            <th>改造量</th>
+            <th>必须改 / 新增的地方（精确到文件与接口）</th>
+            <th>坚决不动的部分（零风险）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>agent-platform</strong><br><span class="mono" style="font-size:11px;color:var(--ah-text-muted);">hub-server &amp; apps/hub</span></td>
+            <td><span class="pill pill-warn">中等 · 4~5 天</span></td>
+            <td>
+              1. <code>auth/jwt.{rs,ts}</code>：接 <code>cp-auth-sdk</code> 验 Ed25519 JWKS，切主后删 <code>AUTH_DEV_TOKEN</code>；<br>
+              2. <code>routes/*.rs</code>：路由贴 <code>RequirePerm</code>，修补 <code>mux_proxy.rs</code> 补校验会话归属；<br>
+              3. <code>sandbox/{scheduler,lifecycle}.rs</code>：改调 <code>mint-sandbox-bundle</code> 拿四件套与隔离 VK（并修补旧版把 <code>sub</code> 写成 <code>sandbox_id</code> 的老坑）；<br>
+              4. <code>0004_principal_ownership.sql</code>：补 <code>owner_principal_id</code>，<code>user_profiles</code> 升级联合主键；<br>
+              5. 新增 <code>POST /internal/auth/revoke</code>（断 WS + 暂停沙箱）+ <code>hub-console</code> 切统一登录。
+            </td>
+            <td>OpenKruise WarmPool、<code>busy_fork</code> 双轨调度、S3 快照、<code>TrafficPolicy</code> 零东西向规则、Prometheus/Grafana 监控全不动</td>
+          </tr>
+          <tr>
+            <td><strong>filebase</strong><br><span class="mono" style="font-size:11px;color:var(--ah-text-muted);">Rust 纯引擎</span></td>
+            <td><span class="pill pill-ok">极小 · 零返工</span></td>
+            <td>
+              1. <code>filebase-core</code> 接 <code>cp-auth-sdk</code> 自动拉 JWKS 公钥；<br>
+              2. 补 <code>POST/PATCH /internal/projects</code> 让总控同步同 UUID 项目与 DLP；<br>
+              3. 按原设计落 <code>POST /internal/tokens/revoke</code>（写 Redis 黑名单）与审计回调推送。
+            </td>
+            <td>9 张核心 PG 表、RustFS S3 直传、Collabora WOPI 锁、MinerU/Docling 单卡 GPU 串行解析全不动</td>
+          </tr>
+          <tr>
+            <td><strong>mem0</strong><br><span class="mono" style="font-size:11px;color:var(--ah-text-muted);">viking-bridge</span></td>
+            <td><span class="pill pill-info">小 · 1~2 天</span></td>
+            <td>
+              1. <code>auth/mod.rs</code> 接 <code>cp-auth-sdk</code>，删 <code>ADMIN_TOKEN</code> 与粗糙 <code>role==admin</code>；<br>
+              2. 按门票 <code>scope_rights</code> 控三域读写与提案审批/Seed/调试台；<br>
+              3. 新增 <code>POST /internal/auth/revoke</code> 写 Redis 黑名单；<br>
+              4. 抽取钥匙从 <code>mem0-test</code> 换成服务账号 <code>svc-memory-engine</code> 专属 VK。
+            </td>
+            <td>OpenViking PG+S3 本体、离线 <code>memory-embedder:v2</code>、沙箱插件 <code>dsh-mnemon-provider-mem0</code> 全部 0 改动</td>
+          </tr>
+          <tr>
+            <td><strong>本机 bifrost</strong><br><span class="mono" style="font-size:11px;color:var(--ah-text-muted);">OSS v2.9.1</span></td>
+            <td><span class="pill pill-ok">极小 · 0 代码</span></td>
+            <td>
+              1. 改 <code>config/Caddyfile</code>：<code>:15000</code> 锁死 <code>127.0.0.1</code> + 强校验 <code>X-CP-Bifrost-Bridge</code> 头；<br>
+              2. 设 <code>vk_rotation_cooldown_ns=10m</code> 启用零停机轮换；<br>
+              3. 跑一次收编脚本接管现网 4 把 VK &amp; 5 个 MCP，灰度后退役 <code>agent-hub-sandboxes</code>。
+            </td>
+            <td>Bifrost Go 二进制源码、<code>:8088</code> 推理/MCP 数据面、<code>:15020</code> 指标与 <code>:15021</code> 探活全不动</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 class="section-title">边界容错：万一 control-plane 自身升级重启 30 秒，会拖垮下级吗？</h2>
+    <div class="grid-3">
+      <div class="card">
+        <span class="pill pill-ok">数据面 · 优雅续跑</span>
+        <div style="font-weight:600;margin:8px 0 4px;">已发门票 &amp; 模型调用 0 中断</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">下游凭本地缓存 Ed25519 公钥 0.1ms 验签；沙箱/CLI 持隔离 VK 直连 Bifrost <code>:8088</code>，完全不经过控制面。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-danger">控制面写动作 · Fail-Closed</span>
+        <div style="font-weight:600;margin:8px 0 4px;">新登录 / 改权 / 管理面严格拒绝</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">宁可短暂返回 <code>503</code> 等待 30 秒重启，绝不降级放行；生产环境支持无状态多副本 HA 零停机升级。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-info">恢复后 · 自动闭环</span>
+        <div style="font-weight:600;margin:8px 0 4px;">Outbox 补发 + 5 分钟漂移自愈</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">任意下级短时断网漏掉的撤权或 VK 修改，恢复上线后由 Outbox 重试与 5 分钟对账器自动刷齐，绝不漏网。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 5: DDD DOMAIN MODEL & ENTITY DIAGRAMS ==================== -->
+  <section class="panel" id="tab-ddd">
+    <div class="callout">
+      <div class="callout-title">先看门道：为什么要按 DDD 拆成 6 个限界上下文和 13 个聚合根（+ 2 个子实体）？</div>
+      写权限控制面最怕写成“所有逻辑互改 15 张表”的大泥球。用 DDD 拆分后：<strong>15 张 PostgreSQL 表严格一表一主（6+2+3+1+2+1=15），绝不跨区乱写</strong>；核心授权域 <code>cp-domain</code> 保持<strong>纯 Rust 零数据库/HTTP 依赖</strong>，把 Deny 一票否决、Agent 权限衰减、防删最后超管、Refresh 家族盗用检测全部锁死在领域层聚合铁律中。
+    </div>
+
+    <h2 class="section-title">图 1 · 战略设计：6 大限界上下文地图（Context Map &amp; 15 表独占归属）</h2>
+    <div class="svg-box">
+      <svg viewBox="0 0 1040 436" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DDD 六大限界上下文地图">
+        <defs>
+          <marker id="ddd-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-accent-solid)"/>
+          </marker>
+          <marker id="ddd-arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-text-muted)"/>
+          </marker>
+          <marker id="ddd-arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-warning-fg)"/>
+          </marker>
+        </defs>
+
+        <!-- Row 1: BC-1 Identity, BC-3 Authorization (Core), BC-2 Organization -->
+        <rect x="20" y="16" width="290" height="132" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)" stroke-width="1.3"/>
+        <rect x="32" y="28" width="96" height="20" rx="10" fill="var(--ah-info-subtle)" stroke="var(--ah-info-border)"/>
+        <text x="80" y="42" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ah-info-fg)">BC-1 · 支撑域</text>
+        <text x="296" y="42" text-anchor="end" font-size="11" font-weight="600" fill="var(--ah-text-muted)">独占 6 张表</text>
+        <text x="34" y="68" font-size="14" font-weight="700" fill="var(--ah-text-primary)">identity（身份与认证）</text>
+        <text x="34" y="88" font-size="10.5" fill="var(--ah-text-secondary)">Principal · AuthSession · AccessToken · IdpProvider</text>
+        <text x="34" y="108" font-size="10.2" fill="var(--ah-text-muted)">登录/MFA/SSO · Refresh 轮换 · PAT · authz_epoch</text>
+        <text x="34" y="132" font-size="10.5" fill="var(--ah-info-fg)">事件：PrincipalDisabled · AuthzEpochBumped</text>
+
+        <rect x="355" y="16" width="330" height="132" rx="8" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="2"/>
+        <rect x="369" y="28" width="122" height="20" rx="10" fill="var(--ah-accent-solid)"/>
+        <text x="430" y="42" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">BC-3 · ★ 核心域 Core</text>
+        <text x="671" y="42" text-anchor="end" font-size="11" font-weight="600" fill="var(--ah-accent-fg)">独占 3 张表</text>
+        <text x="370" y="68" font-size="14.5" font-weight="700" fill="var(--ah-accent-fg)">authorization（授权与策略大脑）</text>
+        <text x="370" y="88" font-size="11.5" fill="var(--ah-text-primary)">Role · PolicyProfile · RoleBinding</text>
+        <text x="370" y="108" font-size="11" fill="var(--ah-text-secondary)">纯内存 5 步裁决器 · Deny 一票否决 · Agent 权限衰减</text>
+        <text x="370" y="132" font-size="10.5" fill="var(--ah-accent-fg)">事件：BindingRevoked · PolicyProfileUpdated</text>
+
+        <rect x="730" y="16" width="290" height="132" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)" stroke-width="1.3"/>
+        <rect x="742" y="28" width="96" height="20" rx="10" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="790" y="42" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ah-agent-sandbox-fg)">BC-2 · 支撑域</text>
+        <text x="1006" y="42" text-anchor="end" font-size="11" font-weight="600" fill="var(--ah-text-muted)">独占 2 张表</text>
+        <text x="744" y="68" font-size="14" font-weight="700" fill="var(--ah-text-primary)">organization（组织与空间）</text>
+        <text x="744" y="88" font-size="11.5" fill="var(--ah-text-secondary)">Tenant（公司）· Project（项目空间）</text>
+        <text x="744" y="108" font-size="11" fill="var(--ah-text-muted)">四端同号统一 UUID 真源、租户配额与项目归档</text>
+        <text x="744" y="132" font-size="10.5" fill="var(--ah-agent-sandbox-fg)">事件：ProjectCreated · TenantSuspended</text>
+
+        <!-- Horizontal arrows Row 1 -> Core -->
+        <line x1="310" y1="82" x2="352" y2="82" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#ddd-arr)"/>
+        <line x1="730" y1="82" x2="688" y2="82" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#ddd-arr)"/>
+
+        <!-- Vertical & Diagonal Flow Arrows Row 1 -> Row 2 -->
+        <line x1="455" y1="148" x2="340" y2="200" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#ddd-arr)"/>
+        <line x1="585" y1="148" x2="700" y2="200" stroke="var(--ah-warning-fg)" stroke-width="1.5" marker-end="url(#ddd-arr-w)"/>
+        <line x1="165" y1="148" x2="165" y2="200" stroke="var(--ah-text-muted)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ddd-arr-m)"/>
+        <line x1="875" y1="148" x2="875" y2="200" stroke="var(--ah-warning-fg)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#ddd-arr-w)"/>
+
+        <!-- Clean Pill Labels on Connectors -->
+        <rect x="268" y="164" width="194" height="20" rx="10" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-border)"/>
+        <text x="365" y="178" text-anchor="middle" font-size="10.5" fill="var(--ah-accent-fg)">输出 EffectiveAuthz / 衰减权限</text>
+
+        <rect x="572" y="164" width="218" height="20" rx="10" fill="var(--ah-bg-surface)" stroke="var(--ah-warning-border)"/>
+        <text x="681" y="178" text-anchor="middle" font-size="10.5" fill="var(--ah-warning-fg)">领域事件 → 同事务写 Outbox 编排</text>
+
+        <!-- Row 2: BC-4 Token Issuance & BC-5 Governance Sync -->
+        <rect x="20" y="204" width="470" height="122" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)" stroke-width="1.3"/>
+        <rect x="34" y="216" width="96" height="20" rx="10" fill="var(--ah-agent-thinking-subtle)" stroke="var(--ah-agent-thinking-border)"/>
+        <text x="82" y="230" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ah-agent-thinking-fg)">BC-4 · 支撑域</text>
+        <text x="474" y="230" text-anchor="end" font-size="11" font-weight="600" fill="var(--ah-text-muted)">独占 1 张表</text>
+        <text x="34" y="256" font-size="14" font-weight="700" fill="var(--ah-text-primary)">token_issuance（非对称签票与密钥环）</text>
+        <text x="34" y="276" font-size="11.5" fill="var(--ah-text-secondary)">SigningKey (Ed25519 JWKS 轮换) · TokenMintingService</text>
+        <text x="34" y="296" font-size="11" fill="var(--ah-text-muted)">签发 4 类标准门票（access / sandbox / filebase / memory）与沙箱四件套</text>
+        <text x="34" y="314" font-size="10.5" fill="var(--ah-agent-thinking-fg)">对外发布：GET /.well-known/jwks.json（下游 0.1ms 本地验签）</text>
+
+        <rect x="550" y="204" width="470" height="122" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)" stroke-width="1.5"/>
+        <rect x="564" y="216" width="132" height="20" rx="10" fill="var(--ah-bg-surface)" stroke="var(--ah-warning-border)"/>
+        <text x="630" y="230" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ah-warning-fg)">BC-5 · 防腐层 ACL</text>
+        <text x="1004" y="230" text-anchor="end" font-size="11" font-weight="600" fill="var(--ah-warning-fg)">独占 2 张表</text>
+        <text x="564" y="256" font-size="14" font-weight="700" fill="var(--ah-text-primary)">governance_sync（下级治理编排与撤权）</text>
+        <text x="564" y="276" font-size="11.5" fill="var(--ah-text-secondary)">BifrostBinding · OutboxMessage · 4 端防腐层 Ports</text>
+        <text x="564" y="296" font-size="11" fill="var(--ah-text-primary)">Bifrost VK 编译同步 · 4 路并发秒级拉闸 · 5 分钟漂移自愈</text>
+        <text x="564" y="314" font-size="10.5" fill="var(--ah-danger-fg)">隔离 4 端外部协议差异，不让下游细节污染核心领域模型</text>
+
+        <!-- Horizontal query arrow BC-5 -> BC-4 (sandbox VK fetch) -->
+        <line x1="550" y1="265" x2="494" y2="265" stroke="var(--ah-text-muted)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ddd-arr-m)"/>
+        <rect x="498" y="242" width="46" height="17" rx="4" fill="var(--ah-bg-surface)"/>
+        <text x="521" y="254" text-anchor="middle" font-size="9.5" fill="var(--ah-text-muted)">隔离VK</text>
+
+        <!-- Arrows to BC-6 Audit -->
+        <line x1="255" y1="326" x2="255" y2="358" stroke="var(--ah-text-muted)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ddd-arr-m)"/>
+        <line x1="520" y1="326" x2="520" y2="358" stroke="var(--ah-text-muted)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ddd-arr-m)"/>
+        <line x1="785" y1="326" x2="785" y2="358" stroke="var(--ah-text-muted)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ddd-arr-m)"/>
+
+        <!-- Row 3: BC-6 Audit -->
+        <rect x="20" y="360" width="1000" height="62" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)" stroke-width="1.3"/>
+        <rect x="34" y="373" width="110" height="20" rx="10" fill="var(--ah-success-subtle)" stroke="var(--ah-success-border)"/>
+        <text x="89" y="387" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ah-success-fg)">BC-6 · 通用域 (1表)</text>
+        <text x="158" y="388" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">audit（统一不可变审计中心 · AuditRecord Append-Only）</text>
+        <text x="158" y="408" font-size="11.5" fill="var(--ah-text-secondary)">订阅全部 5 个上下文的高危变更（强制脱敏 Before/After Diff）+ 接收 4 个下辖服务异步回流 · 物理回收 UPDATE/DELETE</text>
+      </svg>
+    </div>
+
+    <h2 class="section-title">图 2 · 战术设计：13 个聚合根 + 2 个子实体与关系全景图（实线强组合 vs 虚线 ID 引用）</h2>
+    <div class="svg-box">
+      <svg viewBox="0 0 1040 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DDD 13个聚合根与实体关系全景图">
+        <defs>
+          <marker id="rel-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-accent-solid)"/>
+          </marker>
+          <marker id="rel-diam" viewBox="0 0 12 12" refX="6" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+            <path d="M 0 6 L 6 1 L 12 6 L 6 11 Z" fill="var(--ah-text-primary)"/>
+          </marker>
+          <marker id="rel-arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-warning-fg)"/>
+          </marker>
+        </defs>
+
+        <!-- Legend Bar -->
+        <rect x="16" y="10" width="1008" height="32" rx="6" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-subtle)"/>
+        <rect x="28" y="18" width="16" height="16" rx="3" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="52" y="30" font-size="11.5" fill="var(--ah-text-primary)">聚合根 (Aggregate Root · 共 13 个)</text>
+
+        <rect x="256" y="18" width="16" height="16" rx="3" fill="var(--ah-bg-inset)" stroke="var(--ah-border-control)" stroke-dasharray="3 2"/>
+        <text x="280" y="30" font-size="11.5" fill="var(--ah-text-secondary)">聚合内实体 (Entity)</text>
+
+        <rect x="410" y="18" width="16" height="16" rx="8" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-fg)"/>
+        <text x="434" y="30" font-size="11.5" fill="var(--ah-agent-sandbox-fg)">纯领域服务 (无状态)</text>
+
+        <line x1="576" y1="26" x2="614" y2="26" stroke="var(--ah-text-primary)" stroke-width="1.6" marker-start="url(#rel-diam)"/>
+        <text x="622" y="30" font-size="11.5" fill="var(--ah-text-secondary)">聚合内强组合</text>
+
+        <line x1="726" y1="26" x2="768" y2="26" stroke="var(--ah-accent-solid)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+        <text x="776" y="30" font-size="11.5" fill="var(--ah-text-secondary)">跨聚合 ID 引用（不嵌套对象）</text>
+
+        <!-- ================= COLUMN 1: BC-1 IDENTITY + BC-2 ORGANIZATION ================= -->
+        <!-- BC-1 Container -->
+        <rect x="16" y="54" width="318" height="360" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="30" y="75" font-size="12" font-weight="700" fill="var(--ah-info-fg)">BC-1 · identity（4 聚合根 + 2 内部实体）</text>
+
+        <!-- Principal AR -->
+        <rect x="30" y="86" width="290" height="84" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="42" y="106" font-size="13" font-weight="700" fill="var(--ah-text-primary)">Principal（账号主体）</text>
+        <text x="308" y="106" text-anchor="end" font-size="10" fill="var(--ah-accent-fg)">AR #1</text>
+        <text x="42" y="124" font-size="10.5" fill="var(--ah-text-secondary)">id · kind(Human|Svc) · username · status</text>
+        <text x="42" y="140" font-size="10.5" fill="var(--ah-danger-fg)">authz_epoch (冻结/改权必 +1)</text>
+        <text x="42" y="157" font-size="10" fill="var(--ah-text-muted)">行为：disable() · bump_epoch() · verify_password()</text>
+
+        <!-- Internal Entities under Principal -->
+        <line x1="100" y1="172" x2="100" y2="198" stroke="var(--ah-text-primary)" stroke-width="1.5" marker-start="url(#rel-diam)"/>
+        <line x1="248" y1="172" x2="248" y2="198" stroke="var(--ah-text-primary)" stroke-width="1.5" marker-start="url(#rel-diam)"/>
+
+        <rect x="30" y="200" width="142" height="58" rx="5" fill="var(--ah-bg-inset)" stroke="var(--ah-border-control)" stroke-dasharray="3 2"/>
+        <text x="40" y="218" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">LocalCredential</text>
+        <text x="40" y="234" font-size="10" fill="var(--ah-text-muted)">Argon2id · TOTP 密文</text>
+        <text x="40" y="248" font-size="10" fill="var(--ah-text-muted)">5次错锁15m (0..1)</text>
+
+        <rect x="182" y="200" width="138" height="58" rx="5" fill="var(--ah-bg-inset)" stroke="var(--ah-border-control)" stroke-dasharray="3 2"/>
+        <text x="192" y="218" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">IdpLink</text>
+        <text x="192" y="234" font-size="10" fill="var(--ah-text-muted)">provider_id · ext_sub</text>
+        <text x="192" y="248" font-size="10" fill="var(--ah-text-muted)">SSO 群组快照 (0..*)</text>
+
+        <!-- AuthSession, AccessToken, IdpProvider ARs -->
+        <rect x="30" y="278" width="140" height="58" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="40" y="296" font-size="11.5" font-weight="700" fill="var(--ah-text-primary)">AuthSession</text>
+        <text x="162" y="296" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #2</text>
+        <text x="40" y="312" font-size="10" fill="var(--ah-text-muted)">family_id · refresh_hash</text>
+        <text x="40" y="326" font-size="9.5" fill="var(--ah-danger-fg)">旧票重放吊销整链</text>
+
+        <rect x="180" y="278" width="140" height="58" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="190" y="296" font-size="11.5" font-weight="700" fill="var(--ah-text-primary)">AccessToken</text>
+        <text x="312" y="296" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #3</text>
+        <text x="190" y="312" font-size="10" fill="var(--ah-text-muted)">PAT / Svc SHA-256</text>
+        <text x="190" y="326" font-size="9.5" fill="var(--ah-text-muted)">权限受限交集子集</text>
+
+        <rect x="30" y="346" width="290" height="54" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="42" y="365" font-size="12" font-weight="700" fill="var(--ah-text-primary)">IdpProvider（OIDC / OAuth2 / LDAP）</text>
+        <text x="308" y="365" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #4</text>
+        <text x="42" y="384" font-size="10" fill="var(--ah-text-muted)">slug · secrets_enc · group_role_mappings[]</text>
+
+        <!-- BC-2 Container -->
+        <rect x="16" y="428" width="318" height="178" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="30" y="449" font-size="12" font-weight="700" fill="var(--ah-agent-sandbox-fg)">BC-2 · organization（2 聚合根）</text>
+
+        <rect x="30" y="460" width="290" height="54" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="42" y="480" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">Tenant（租户 / 公司）</text>
+        <text x="308" y="480" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #5</text>
+        <text x="42" y="498" font-size="10.5" fill="var(--ah-text-muted)">id · slug · status(Active|Suspended) · quotas_json</text>
+
+        <line x1="175" y1="514" x2="175" y2="536" stroke="var(--ah-accent-solid)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+
+        <rect x="30" y="538" width="290" height="56" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="42" y="558" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">Project（项目空间 · 四端同号 UUID）</text>
+        <text x="308" y="558" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #6</text>
+        <text x="42" y="576" font-size="10" fill="var(--ah-text-muted)">tenant_id · slug · enabled_services[] · policy_id</text>
+
+        <!-- ================= COLUMN 2: BC-3 AUTHORIZATION (CORE) + BC-4 TOKEN ================= -->
+        <!-- BC-3 Container -->
+        <rect x="358" y="54" width="330" height="398" rx="8" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="372" y="75" font-size="11.5" font-weight="700" fill="var(--ah-accent-fg)">BC-3 · ★ authorization 核心域（3 聚合根 + 3 服务）</text>
+
+        <rect x="372" y="88" width="145" height="82" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="382" y="107" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">Role</text>
+        <text x="508" y="107" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #7</text>
+        <text x="382" y="124" font-size="10" fill="var(--ah-text-muted)">scope_level · is_system</text>
+        <text x="382" y="139" font-size="10" fill="var(--ah-text-secondary)">permissions: Set&lt;Perm&gt;</text>
+        <text x="382" y="156" font-size="9.5" fill="var(--ah-danger-fg)">禁自定义塞 Platform 权</text>
+
+        <rect x="529" y="88" width="145" height="82" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="539" y="107" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">PolicyProfile</text>
+        <text x="665" y="107" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #8</text>
+        <text x="539" y="124" font-size="10" fill="var(--ah-text-muted)">bifrost(模型/MCP/预算)</text>
+        <text x="539" y="139" font-size="10" fill="var(--ah-text-secondary)">filebase_dlp · agent_limits</text>
+        <text x="539" y="156" font-size="9.5" fill="var(--ah-accent-fg)">version · policy_hash()</text>
+
+        <line x1="444" y1="170" x2="475" y2="196" stroke="var(--ah-accent-solid)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+        <line x1="601" y1="170" x2="570" y2="196" stroke="var(--ah-accent-solid)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+
+        <!-- RoleBinding Hub AR -->
+        <rect x="372" y="198" width="302" height="106" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="2"/>
+        <text x="384" y="218" font-size="13" font-weight="700" fill="var(--ah-accent-fg)">RoleBinding（核心授权枢纽）</text>
+        <text x="664" y="218" text-anchor="end" font-size="10" font-weight="600" fill="var(--ah-accent-fg)">AR #9</text>
+        <text x="384" y="236" font-size="10.5" fill="var(--ah-text-primary)">principal_id + role_id + policy_override_id?</text>
+        <text x="384" y="253" font-size="10.5" fill="var(--ah-text-secondary)">scope: Enum(Platform | Tenant(tid) | Project(tid,pid))</text>
+        <text x="384" y="270" font-size="10.5" fill="var(--ah-danger-fg)">effect: Allow | Deny（显式 Deny 永远一票否决）</text>
+        <text x="384" y="288" font-size="10" fill="var(--ah-text-muted)">source(Manual|IdpSync) · expires_at（支持临时提权）</text>
+
+        <!-- 3 Pure Domain Services -->
+        <rect x="372" y="320" width="302" height="36" rx="18" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="523" y="336" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ah-agent-sandbox-fg)">AuthorizationEvaluator（5 步纯函数裁决器）</text>
+        <text x="523" y="350" text-anchor="middle" font-size="9.5" fill="var(--ah-text-secondary)">输出 EffectiveAuthorization + ExplainTrace (RBAC 模拟)</text>
+
+        <rect x="372" y="364" width="302" height="34" rx="17" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="523" y="385" text-anchor="middle" font-size="10.8" font-weight="600" fill="var(--ah-agent-sandbox-fg)">AgentPrivilegeAttenuator（沙箱权限衰减交集）</text>
+
+        <rect x="372" y="406" width="302" height="32" rx="16" fill="var(--ah-danger-subtle)" stroke="var(--ah-danger-border)"/>
+        <text x="523" y="426" text-anchor="middle" font-size="10.8" font-weight="600" fill="var(--ah-danger-fg)">LastSuperAdminGuard（严禁锁死最后平台超管）</text>
+
+        <!-- BC-4 Token Issuance Container -->
+        <rect x="358" y="466" width="330" height="140" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="372" y="487" font-size="12" font-weight="700" fill="var(--ah-agent-thinking-fg)">BC-4 · token_issuance（1 聚合根 + 签票服务）</text>
+
+        <rect x="372" y="498" width="302" height="50" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.6"/>
+        <text x="384" y="517" font-size="12" font-weight="700" fill="var(--ah-text-primary)">SigningKey（Ed25519 密钥环）</text>
+        <text x="664" y="517" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #10</text>
+        <text x="384" y="536" font-size="9.5" fill="var(--ah-text-muted)">kid · public_jwk · priv_enc · Active|VerifyOnly|Retired</text>
+
+        <rect x="372" y="556" width="302" height="36" rx="18" fill="var(--ah-agent-thinking-subtle)" stroke="var(--ah-agent-thinking-border)"/>
+        <text x="523" y="578" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ah-agent-thinking-fg)">TokenMintingService（签 4 类 JWT &amp; 沙箱四件套）</text>
+
+        <!-- ================= COLUMN 3: BC-5 GOVERNANCE_SYNC + BC-6 AUDIT ================= -->
+        <!-- BC-5 Container -->
+        <rect x="712" y="54" width="312" height="398" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)" stroke-width="1.5"/>
+        <text x="726" y="75" font-size="12" font-weight="700" fill="var(--ah-warning-fg)">BC-5 · governance_sync（2 聚合根 + 防腐层）</text>
+
+        <rect x="726" y="88" width="284" height="100" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="738" y="108" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">BifrostBinding（治理同步映射）</text>
+        <text x="1000" y="108" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #11</text>
+        <text x="738" y="126" font-size="10" fill="var(--ah-text-secondary)">kind: Customer | Team | VkCli | VkProj | VkSvc</text>
+        <text x="738" y="142" font-size="10" fill="var(--ah-text-muted)">bifrost_object_id · vk_value_enc(AES-GCM)</text>
+        <text x="738" y="158" font-size="10" fill="var(--ah-warning-fg)">desired_hash vs applied_hash → Drift 自愈</text>
+        <text x="738" y="175" font-size="9.5" fill="var(--ah-text-muted)">关联：tenant_id / project_id / principal_id</text>
+
+        <rect x="726" y="202" width="284" height="86" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-solid)" stroke-width="1.8"/>
+        <text x="738" y="222" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">OutboxMessage（事务发件箱）</text>
+        <text x="1000" y="222" text-anchor="end" font-size="9.5" fill="var(--ah-accent-fg)">AR #12</text>
+        <text x="738" y="240" font-size="10" fill="var(--ah-text-secondary)">event_type · aggregate_key（同桶串行防乱序）</text>
+        <text x="738" y="256" font-size="10" fill="var(--ah-text-muted)">status: Pending | Processing | Done | DeadLetter</text>
+        <text x="738" y="273" font-size="9.5" fill="var(--ah-danger-fg)">与业务聚合落同一 PG 事务，100% 不丢单</text>
+
+        <rect x="726" y="302" width="284" height="136" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="738" y="322" font-size="11.5" font-weight="700" fill="var(--ah-text-primary)">防腐层 Ports（ACL）&amp; 编排服务</text>
+        <text x="738" y="342" font-size="10.5" fill="var(--ah-text-secondary)">• BifrostGatewayPort（:15000 代理 + VK 同步）</text>
+        <text x="738" y="360" font-size="10.5" fill="var(--ah-text-secondary)">• FilebaseEnginePort（建项目 + tokens/revoke）</text>
+        <text x="738" y="378" font-size="10.5" fill="var(--ah-text-secondary)">• AgentPlatformPort（撤权 + 断 WS + 停沙箱）</text>
+        <text x="738" y="396" font-size="10.5" fill="var(--ah-text-secondary)">• MemoryEnginePort（viking-bridge 撤权）</text>
+        <text x="738" y="420" font-size="10" font-weight="600" fill="var(--ah-warning-fg)">BifrostPolicyCompiler · DriftReconciler (5m)</text>
+
+        <!-- BC-6 Audit Container -->
+        <rect x="712" y="466" width="312" height="140" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="726" y="487" font-size="12" font-weight="700" fill="var(--ah-success-fg)">BC-6 · audit（1 不可变聚合根）</text>
+
+        <rect x="726" y="498" width="284" height="94" rx="6" fill="var(--ah-success-subtle)" stroke="var(--ah-success-border)" stroke-width="1.6"/>
+        <text x="738" y="518" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">AuditRecord（只追加黑匣子）</text>
+        <text x="1000" y="518" text-anchor="end" font-size="9.5" fill="var(--ah-success-fg)">AR #13</text>
+        <text x="738" y="537" font-size="10" fill="var(--ah-text-secondary)">source_service · actor · resource · outcome</text>
+        <text x="738" y="554" font-size="10" fill="var(--ah-text-primary)">before_state / after_state（强脱敏 Diff 快照）</text>
+        <text x="738" y="573" font-size="10" fill="var(--ah-success-fg)">无 update/delete 方法 + 按月分区物理防改</text>
+
+        <!-- Cross-Column Key Relationship Lines (Clean Gutter Routing) -->
+        <!-- Principal -> RoleBinding -->
+        <path d="M 320 128 L 346 128 L 346 232 L 368 232" fill="none" stroke="var(--ah-accent-solid)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+        <!-- Tenant/Project -> RoleBinding -->
+        <path d="M 320 487 L 346 487 L 346 266 L 368 266" fill="none" stroke="var(--ah-accent-solid)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#rel-arr)"/>
+        <!-- Authorization -> OutboxMessage -->
+        <path d="M 674 246 L 722 246" fill="none" stroke="var(--ah-warning-fg)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#rel-arr-w)"/>
+        <!-- PolicyProfile -> BifrostBinding -->
+        <path d="M 674 128 L 722 128" fill="none" stroke="var(--ah-warning-fg)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#rel-arr-w)"/>
+      </svg>
+    </div>
+    <div style="font-size:12px;color:var(--ah-text-muted);margin:-10px 0 18px 4px;">
+      注：上图列出的 13 类核心聚合根（<code>Principal</code>、<code>AuthSession</code>、<code>AccessToken</code>、<code>IdpProvider</code>、<code>Tenant</code>、<code>Project</code>、<code>Role</code>、<code>PolicyProfile</code>、<code>RoleBinding</code>、<code>SigningKey</code>、<code>BifrostBinding</code>、<code>OutboxMessage</code>、<code>AuditRecord</code>）+ <code>Principal</code> 内嵌的 2 个子实体（<code>LocalCredential</code>、<code>IdpLink</code>），100% 一对一精准映射到 <strong>15 张 PostgreSQL 表</strong>，零遗漏、零共享写表。
+    </div>
+
+    <h2 class="section-title">交互式聚合明细卡：点击任意限界上下文，查看内部实体、值对象与业务铁律 ★</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;" id="ddd-bc-tabs"></div>
+    <div id="ddd-bc-detail" style="margin-bottom:22px;"></div>
+
+    <h2 class="section-title">图 3 · 工程代码蓝图：Rust 8-Crate 六边形分层与依赖反转</h2>
+    <div class="svg-box">
+      <svg viewBox="0 0 1040 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rust 8-Crate 六边形分层架构图">
+        <!-- Delivery Layer -->
+        <rect x="20" y="14" width="1000" height="58" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)"/>
+        <text x="36" y="34" font-size="11.5" font-weight="700" fill="var(--ah-text-muted)">交付层 (Delivery)</text>
+        <rect x="170" y="24" width="260" height="38" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="300" y="47" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ah-text-primary)">cp-server (Axum · utoipa · SPA)</text>
+        <rect x="448" y="24" width="260" height="38" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="578" y="47" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ah-text-primary)">cp-worker (Outbox · 5m 对账)</text>
+        <rect x="726" y="24" width="278" height="38" rx="6" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="865" y="47" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ah-text-primary)">web/ (React 19 · design-spec --ah-*)</text>
+
+        <!-- Application Layer -->
+        <rect x="20" y="88" width="1000" height="46" rx="8" fill="var(--ah-info-subtle)" stroke="var(--ah-info-border)"/>
+        <text x="520" y="116" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ah-info-fg)">应用层 cp-app · Command / Query 用例编排（单 PG 事务内：改核心聚合 + 写 Outbox + 写脱敏 Audit）</text>
+
+        <!-- Infra Adapters (Left) -> Pure Domain (Right) -->
+        <rect x="20" y="150" width="470" height="62" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)"/>
+        <text x="36" y="172" font-size="12" font-weight="700" fill="var(--ah-warning-fg)">基础设施适配器层（实现 cp-domain 的 Trait）</text>
+        <text x="36" y="194" font-size="11.5" fill="var(--ah-text-primary)">cp-infra-pg (SQLx/Redis) · cp-connectors (4端ACL/OIDC/LDAP) · cp-crypto</text>
+
+        <line x1="490" y1="181" x2="544" y2="181" stroke="var(--ah-accent-solid)" stroke-width="2" marker-end="url(#ddd-arr)"/>
+        <text x="517" y="173" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--ah-accent-fg)">依赖反转</text>
+
+        <rect x="548" y="150" width="472" height="62" rx="8" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="2"/>
+        <text x="564" y="172" font-size="12.5" font-weight="700" fill="var(--ah-accent-fg)">核心领域层 cp-domain（★ 纯 Rust · 零 SQLx/Axum 依赖）</text>
+        <text x="564" y="194" font-size="11.5" fill="var(--ah-text-primary)">6 BC · 聚合根 · 业务铁律 · 5步裁决器 · Agent衰减 · 端口 Traits</text>
+
+        <!-- Shared Downstream SDKs -->
+        <rect x="20" y="226" width="1000" height="40" rx="8" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="520" y="250" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ah-agent-sandbox-fg)">下游复用的超薄公共鉴权包：crates/cp-auth-sdk (Rust) &amp; packages/cp-auth-sdk-ts (TS) —— 约 300 行封装 JWKS 验签 + Redis 撤权 + Trusted 提取</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 4: FOUR SERVICES TAKEOVER ==================== -->
+  <section class="panel" id="tab-services">
+    <h2 class="section-title">四大下辖服务逐一接管要点</h2>
+    <div class="grid-2" style="margin-bottom:18px;">
+      <div class="card">
+        <div class="svc-head">
+          <span class="svc-title">1. agent-platform（TS apps/hub + Rust hub-server）</span>
+          <span class="pill pill-accent">引入 cp-auth-sdk</span>
+        </div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>废除裸奔口令</strong>：生产彻底禁用 <code>AUTH_DEV_TOKEN</code> 与旧共享 HS256 <code>JWT_SECRET</code>，改验 Ed25519 JWKS。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>全量路由加权限锁</strong>：<code>/api/ops/*</code> 限 <code>agent.ops:read</code>；<code>/api/llm/providers*</code> 限 <code>agent.llm_config:manage</code>；普通成员仅见自己项目的会话与工作区。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>沙箱三件套动态申领</strong>：启动/唤醒沙箱时调 <code>/internal/v1/tokens/mint-sandbox-bundle</code> 拿到衰减版 <code>SANDBOX_JWT</code> + 隔离 Bifrost VK + Filebase/Memory 门票，彻底替换全局 <code>AGENT_GATEWAY_SANDBOX_KEY</code>。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>数据微调</strong>：<code>user_profiles</code> 主键从 <code>tenant_id</code> 升级为 <code>(tenant_id, principal_id)</code>；新增 <code>/internal/auth/revoke</code> 支持冻结自动暂停活跃沙箱。</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="svc-head">
+          <span class="svc-title">2. filebase（Rust 纯引擎存储空间）</span>
+          <span class="pill pill-ok">100% 原生对称对接</span>
+        </div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>零改纯引擎定位</strong>：继续保持 9 张核心表、零用户/角色表，直接消费控制面 <code>/.well-known/jwks.json</code> 公钥。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>精确签发 7 项原子 caps + DLP</strong>：控制面按角色+策略计算 <code>read / preview / download / upload / wopi_write / agent_write / delete</code> 与水印文本；若 DLP 禁下载，自动同时从 <code>caps</code> 中剔除 <code>download</code>。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>项目 UUID 统一</strong>：控制面新建项目时以 Trusted 头调 <code>POST /internal/projects</code>，两库 <code>project_id</code> 100% 同号。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>秒级拉黑 + 审计汇聚</strong>：撤权调 <code>POST /internal/tokens/revoke</code> 写 Redis；本地 <code>audit_events</code> 异步回流总控。</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="svc-head">
+          <span class="svc-title">3. mem0（viking-bridge + OpenViking PG+S3）</span>
+          <span class="pill pill-info">AUTH_MODE=gateway</span>
+        </div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>告别粗糙 admin 开关</strong>：移除 <code>ALLOW_TEAM_DIRECT_WRITE</code> 与单一 <code>ADMIN_TOKEN</code>，统一验签 <code>cp.cap.memory</code> JWT。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>三域精细控权</strong>：门票显式声明 <code>personal</code> / <code>workspace</code> / <code>team</code> 各自允许 <code>read/write/delete/propose</code>；<code>/internal/memory/compat/mem0/*</code> 零改兼容 <code>dsh-mnemon</code>。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>管理台分权</strong>：<code>proposals/approve|reject</code> 锁死 <code>memory.proposal:review</code>；<code>seed</code> 与 <code>search-debug</code> 按角色独立管控。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>抽取成本独立核算</strong>：记忆抽取引擎作为控制面服务账号 <code>svc-memory-engine</code> 获发专属 Bifrost VK，替代现网 <code>mem0-test</code>。</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="svc-head">
+          <span class="svc-title">4. 本机 Bifrost OSS v2.9.1（双平面全接管）</span>
+          <span class="pill pill-warn">管理面收口 + VK 编排</span>
+        </div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>管理面 :15000 锁回环</strong>：Caddy 仅绑 <code>127.0.0.1:15000</code>；所有管理流量经控制面 <code>/api/v1/bifrost-admin/*</code> 做细粒度 RBAC 门禁 + Before/After Diff 审计 + 租户日志行隔离。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>数据面 :8088 自动编排</strong>：<code>Tenant → Customer</code>、<code>Project → Team</code>、<code>User×Project / CLI / Service → Virtual Key</code>，自动写入模型白名单、MCP 工具白名单、预算与 RPM/TPM 限流。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>Per-User OAuth 天然隔离</strong>：每人独立 VK 让 Notion / Vercel / Cloudflare OAuth 令牌按人隔离，互不串号。</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>零停机轮换 + 5 分钟自愈</strong>：复用 Bifrost <code>previous_value</code> 冷却期平滑轮换，每 5 分钟对账自动修复漂移。</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 class="section-title">本机 Bifrost 现网存量 4 把 VK &amp; 5 个 MCP Client 纳管计划（零中断收编）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>现网对象（实测自 config.db）</th>
+            <th>类型</th>
+            <th>当前问题 / 状态</th>
+            <th>接管后归宿</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">agent-hub-sandboxes</td>
+            <td><span class="pill">VK</span></td>
+            <td>全平台沙箱共用，<code>allow_all_providers=1</code>，无法按人限额</td>
+            <td>Phase B 灰度双轨验证后，<strong>置 <code>is_active=false</code> 正式退役</strong>，由动态隔离 <code>vk_user_project</code> 接替</td>
+          </tr>
+          <tr>
+            <td class="mono">personal-external-cli</td>
+            <td><span class="pill">VK</span></td>
+            <td>本机外部 CLI 手工维护</td>
+            <td>收编为平台超管个人 CLI 钥匙（<code>vk_user_cli</code>），保留原值无缝过渡，后续可一键轮换</td>
+          </tr>
+          <tr>
+            <td class="mono">mem0-test</td>
+            <td><span class="pill">VK</span></td>
+            <td>测试用途，无独立服务账号归属</td>
+            <td>收编为服务账号 <code>svc-memory-engine</code> 专用 <code>vk_service</code>，独立核算抽取费用</td>
+          </tr>
+          <tr>
+            <td class="mono">macmini-monitor-probe</td>
+            <td><span class="pill">VK</span></td>
+            <td>Caddy <code>:15021/healthz/models</code> 探活</td>
+            <td>收编为只读服务账号 <code>svc-host-monitor</code>，仅放行 <code>/v1/models</code> 极低限流</td>
+          </tr>
+          <tr>
+            <td class="mono">mac_host_monitor</td>
+            <td><span class="pill pill-danger">高危 MCP</span></td>
+            <td>本机宿主机运维（<code>stdio</code>），风险极高</td>
+            <td><strong>严格收口</strong>：仅 <code>platform_super_admin</code> 策略放行；所有普通项目/沙箱强制 <code>tools: []</code></td>
+          </tr>
+          <tr>
+            <td class="mono">context7</td>
+            <td><span class="pill pill-ok">只读 MCP</span></td>
+            <td>文档检索（<code>http</code>）</td>
+            <td>默认放行给「项目开发成员」策略模板（<code>tools: ["*"]</code>）</td>
+          </tr>
+          <tr>
+            <td class="mono">Notion / Vercel / Cloudflare</td>
+            <td><span class="pill pill-info">OAuth MCP</span></td>
+            <td>外部 SaaS 操作，含敏感写/部署工具</td>
+            <td>按角色分工具放行（研发读工具、负责人/运维写工具），且借独立 VK 隔离每用户 OAuth 令牌</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 5: DATA MODEL & 8 DEFENSES ==================== -->
+  <section class="panel" id="tab-data-sec">
+    <h2 class="section-title">15 张 PostgreSQL 16 核心表（4 大分组，一目了然）</h2>
+    <div class="grid-2" style="margin-bottom:20px;">
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">第一组：身份与登录认证（6 张表）</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">principals</span><span>人类用户与服务账号统一花名册（含 <code>authz_epoch</code> 撤权版本号）</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">local_credentials</span><span>Argon2id 密码哈希、AES 加密 TOTP MFA 种子与连错锁定</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">idp_providers</span><span>企业 OIDC / OAuth2 / LDAP 连接配置与群组→角色自动映射</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">idp_links</span><span>外部企业账号（如飞书 sub）与本控制面主体的绑定关系</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">auth_sessions</span><span>浏览器会话链（Refresh Token 轮换与旧票重放盗用检测）</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">access_tokens</span><span>个人 PAT 与服务账号长期钥匙（仅存 SHA-256 哈希与权限子集）</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">第二组：三层组织与 RBAC 核心（5 张表）</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">tenants</span><span>租户/公司隔离表（同步映射为 Bifrost Customer）</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">projects</span><span>项目空间统一真源（同 UUID 对齐 4 个服务，含默认 DLP）</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">policy_profiles</span><span>策略模板：集中管 Bifrost 模型/MCP/预算、Filebase DLP、沙箱上限</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">roles</span><span>7 个不可删系统角色 + 租户自定义角色（<code>permissions TEXT[]</code> + GIN）</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">role_bindings</span><span>核心授权关系：谁 + 哪一层 + 什么角色 + <code>allow/deny</code> + 可选有效期</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">第三组：治理同步与非对称密钥环（2 张表）</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">bifrost_bindings</span><span>控制面与 Bifrost Customer/Team/VK 同步映射、密文 VK 与策略哈希漂移跟踪</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">signing_keys</span><span>Ed25519 JWKS 密钥环（支持 <code>active / verify_only / retired</code> 平滑轮换）</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">第四组：异步同步与不可变审计（2 张表）</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">outbox_events</span><span>事务发件箱（<code>FOR UPDATE SKIP LOCKED</code>），确保撤权与 Bifrost 同步 100% 不丢单</span></li>
+          <li class="perm-li"><span class="mono" style="min-width:136px;color:var(--ah-accent-fg);">audit_events</span><span>按月分区只追加审计（带 <code>before_state/after_state</code> 供 DiffViewer 渲染，禁删改）</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 class="section-title">八道核心安全防线（攻击怎么来，我们怎么挡）</h2>
+    <div class="grid-4">
+      <div class="card">
+        <span class="pill pill-danger">防线 1 · 防撞库</span>
+        <div style="font-weight:600;margin:8px 0 4px;">Argon2id + 防误锁</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">密码慢哈希存库；仅对登录提交失败计数，连错 5 次锁 15 分钟。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-danger">防线 2 · 防盗会话</span>
+        <div style="font-weight:600;margin:8px 0 4px;">Refresh 家族检测</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">每次刷新必轮换；一旦发现旧 Refresh 被重放，整条登录链即刻作废。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-accent">防线 3 · 防造假票</span>
+        <div style="font-weight:600;margin:8px 0 4px;">Ed25519 非对称签发</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">总控独占私钥，下游只持公钥验签；任一下游失陷无法伪造全网身份。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-accent">防线 4 · 防假透传头</span>
+        <div style="font-weight:600;margin:8px 0 4px;">入口反代强剥离</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">Caddy 对外入口无条件剥离外部 <code>X-Service-Key</code> / <code>X-Actor-Id</code> 等内部头。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-sandbox">防线 5 · 防注入越权</span>
+        <div style="font-weight:600;margin:8px 0 4px;">Agent 权限衰减</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">沙箱权限只能比主人更小，死锁当前项目，永不颁发任何管理面权限。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-warn">防线 6 · 秒级断电</span>
+        <div style="font-weight:600;margin:8px 0 4px;">4 路并发紧急撤权</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);"><code>authz_epoch + 1</code> + Outbox 并发推 4 端，&lt;1 秒拦截请求、停沙箱、关 VK。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-info">防线 7 · 防拖库泄密</span>
+        <div style="font-weight:600;margin:8px 0 4px;">AES-256-GCM 密文</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">Ed25519 私钥、Bifrost VK、SSO Secret 全加密存库，与主密钥 KEK 分离备份。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-ok">防线 8 · 防删证据</span>
+        <div style="font-weight:600;margin:8px 0 4px;">不可变分区审计</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">DB 应用账号物理回收 <code>UPDATE/DELETE</code>，所有高危操作配 Type-to-Confirm 与 Diff。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 7: DEPLOYMENT & ROADMAP ==================== -->
+  <section class="panel" id="tab-deploy">
+    <div class="callout">
+      <div class="callout-title">部署核心原则：先完美适配当前 Mac mini 混合运行态，未来上云 K8s 零代码重写</div>
+      你本机目前横跨 <strong>macOS launchd（Bifrost）+ Docker Compose（filebase）+ Colima k3s（agent-platform &amp; mem0）</strong> 三种形态。我们把 <code>control-plane</code> 做成极轻的 <strong>4 容器 Docker Compose 栈（总常驻 &lt; 500 MiB）</strong>，借宿主机 <code>192.168.5.2</code> 与私有网桥优雅打通 4 端，<strong>一行不放宽沙箱隔离策略</strong>；未来切全云端 ACK 时只需换 Helm + 云 RDS/Redis。
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:20px 0 10px;">
+      <h2 class="section-title" style="margin:0;">部署网络拓扑图（支持一键切换当前单机 / 未来生产云端）</h2>
+      <div style="display:flex;gap:6px;" id="deploy-mode-switch">
+        <button class="btn btn-primary" data-dmode="macmini" type="button">当前 · Mac mini 单机混合部署</button>
+        <button class="btn" data-dmode="k8s" type="button">未来 · 生产 Kubernetes / 阿里云 ACK</button>
+      </div>
+    </div>
+
+    <!-- Topology 1: Mac mini Hybrid -->
+    <div class="svg-box" id="topo-macmini">
+      <svg viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Mac mini 单机混合部署网络拓扑图">
+        <defs>
+          <marker id="darr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-accent-solid)"/>
+          </marker>
+          <marker id="darr-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ah-warning-fg)"/>
+          </marker>
+        </defs>
+
+        <!-- Layer 0: External Edge -->
+        <rect x="20" y="14" width="1000" height="54" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)"/>
+        <text x="520" y="36" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">宿主机 Caddy 统一反向代理（唯一对外入口 :443 / :80）</text>
+        <text x="520" y="55" text-anchor="middle" font-size="11.5" fill="var(--ah-danger-fg)">安全铁律：强制剥离客户端伪造的 X-Service-Key / X-Tenant-Id / X-Actor-Id 头，且所有 /internal/* 路径直接 403</text>
+
+        <!-- Arrows with clean pill labels (zero line-through-text) -->
+        <line x1="140" y1="68" x2="140" y2="104" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#darr)"/>
+        <line x1="654" y1="68" x2="654" y2="104" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#darr)"/>
+        <line x1="906" y1="68" x2="906" y2="104" stroke="var(--ah-accent-solid)" stroke-width="1.5" marker-end="url(#darr)"/>
+
+        <rect x="34" y="75" width="212" height="19" rx="9" fill="var(--ah-bg-surface)" stroke="var(--ah-accent-border)"/>
+        <text x="140" y="88" text-anchor="middle" font-size="10.5" fill="var(--ah-accent-fg)">/auth /admin /.well-known /api/v1/*</text>
+
+        <rect x="306" y="75" width="184" height="19" rx="9" fill="var(--ah-danger-subtle)" stroke="var(--ah-danger-border)"/>
+        <text x="398" y="88" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ah-danger-fg)">禁止直连 :15000（仅放 :8088）</text>
+
+        <rect x="562" y="75" width="184" height="19" rx="9" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="654" y="88" text-anchor="middle" font-size="10.5" fill="var(--ah-text-secondary)">/filebase/* (API / WOPI / MCP)</text>
+
+        <rect x="836" y="75" width="140" height="19" rx="9" fill="var(--ah-bg-surface)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="906" y="88" text-anchor="middle" font-size="10.5" fill="var(--ah-agent-sandbox-fg)">/hub/* · /memory/*</text>
+
+        <!-- Col 1: Control Plane Compose -->
+        <rect x="20" y="106" width="242" height="236" rx="8" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="34" y="128" font-size="12.5" font-weight="700" fill="var(--ah-accent-fg)">Docker Compose · control-plane</text>
+        <text x="34" y="144" font-size="10.5" fill="var(--ah-text-muted)">4 容器总内存 &lt; 500 MiB · cp-net 私有桥</text>
+
+        <rect x="34" y="156" width="214" height="44" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="141" y="175" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">cp-server (~40 MiB · 内嵌 SPA)</text>
+        <text x="141" y="191" text-anchor="middle" font-size="10.5" fill="var(--ah-accent-fg)">127.0.0.1:8400 · 192.168.5.2:8400</text>
+
+        <rect x="34" y="208" width="214" height="36" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="141" y="230" text-anchor="middle" font-size="11.5" fill="var(--ah-text-secondary)">cp-worker (~30 MiB · 零暴露端口)</text>
+
+        <rect x="34" y="252" width="103" height="42" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="85" y="271" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ah-text-primary)">cp-postgres</text>
+        <text x="85" y="286" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">PG 16 · 仅内网</text>
+
+        <rect x="145" y="252" width="103" height="42" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="196" y="271" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ah-text-primary)">cp-redis</text>
+        <text x="196" y="286" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">Redis 7 · 仅内网</text>
+
+        <text x="141" y="322" text-anchor="middle" font-size="10.5" fill="var(--ah-text-secondary)">CP_MASTER_KEK 与 DB 备份物理分离</text>
+
+        <!-- Col 2: Native launchd Bifrost -->
+        <rect x="280" y="106" width="236" height="236" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)" stroke-width="1.5"/>
+        <text x="294" y="128" font-size="12.5" font-weight="700" fill="var(--ah-warning-fg)">macOS launchd · agent-gateway</text>
+        <text x="294" y="144" font-size="10.5" fill="var(--ah-text-muted)">开机自启常驻 · Go 原生零改动</text>
+
+        <rect x="294" y="156" width="208" height="52" rx="5" fill="var(--ah-danger-subtle)" stroke="var(--ah-danger-border)"/>
+        <text x="398" y="175" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ah-danger-fg)">管理面 :15000 物理锁死！</text>
+        <text x="398" y="191" text-anchor="middle" font-size="10" fill="var(--ah-text-primary)">仅绑 127.0.0.1 / 192.168.5.2</text>
+        <text x="398" y="203" text-anchor="middle" font-size="10" fill="var(--ah-danger-fg)">+ 强校验 X-CP-Bifrost-Bridge 头</text>
+
+        <rect x="294" y="216" width="208" height="40" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="398" y="234" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">数据面 :8088 (LLM + MCP)</text>
+        <text x="398" y="249" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">强验隔离 VK · 禁用 /api/*</text>
+
+        <rect x="294" y="264" width="208" height="36" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="398" y="286" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">bifrost-http v2.9.1 (127.0.0.1:8080)</text>
+        <text x="398" y="322" text-anchor="middle" font-size="10.5" fill="var(--ah-text-secondary)">:15020 指标 · 127.0.0.1:15021 探活保留</text>
+
+        <!-- Col 3: Filebase Compose -->
+        <rect x="534" y="106" width="238" height="236" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="548" y="128" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">Docker Compose · filebase</text>
+        <text x="548" y="144" font-size="10.5" fill="var(--ah-text-muted)">共享 cp-internal 私有 Docker 网桥</text>
+
+        <rect x="548" y="156" width="210" height="42" rx="5" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-subtle)"/>
+        <text x="653" y="175" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">filebase-server (:8200) + worker</text>
+        <text x="653" y="190" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">验 JWKS · /internal/tokens/revoke</text>
+
+        <rect x="548" y="206" width="210" height="40" rx="5" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-subtle)"/>
+        <text x="653" y="224" text-anchor="middle" font-size="11.5" fill="var(--ah-text-secondary)">RustFS S3 + Collabora Online</text>
+        <text x="653" y="239" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">Collabora 位于 internal:true 孤岛网桥</text>
+
+        <rect x="548" y="254" width="210" height="40" rx="5" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-subtle)"/>
+        <text x="653" y="272" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">PG 16 + Redis 7 + GPU MinerU/Docling</text>
+        <text x="653" y="287" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">零用户表 · 仅认控制面钢印</text>
+
+        <text x="653" y="322" text-anchor="middle" font-size="10.5" fill="var(--ah-text-secondary)">经 http://cp-server:8400 拉公钥与推审计</text>
+
+        <!-- Col 4: Colima k3s -->
+        <rect x="790" y="106" width="230" height="236" rx="8" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="804" y="128" font-size="12.5" font-weight="700" fill="var(--ah-agent-sandbox-fg)">Colima k3s · 沙箱与记忆</text>
+        <text x="804" y="144" font-size="10.5" fill="var(--ah-text-muted)">经宿主机网关 192.168.5.2 互通</text>
+
+        <rect x="804" y="156" width="202" height="42" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="905" y="175" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">agent-platform-hub (:3100)</text>
+        <text x="905" y="190" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">调 mint-sandbox-bundle 领四件套</text>
+
+        <rect x="804" y="206" width="202" height="40" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="905" y="224" text-anchor="middle" font-size="11.5" fill="var(--ah-text-secondary)">viking-bridge (:8300) + OpenViking</text>
+        <text x="905" y="239" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">验 Memory Cap JWT · 零改插件</text>
+
+        <rect x="804" y="254" width="202" height="40" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="905" y="272" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ah-agent-sandbox-fg)">OpenKruise Sandboxes</text>
+        <text x="905" y="287" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">仅出站 :3100 与 :8088（零东西向）</text>
+
+        <text x="905" y="322" text-anchor="middle" font-size="10.5" fill="var(--ah-agent-sandbox-fg)">TrafficPolicy 一行不放宽！</text>
+
+        <!-- Bottom Internal Control Bus -->
+        <rect x="20" y="362" width="1000" height="44" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-accent-border)"/>
+        <text x="520" y="381" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ah-accent-fg)">内部控制总线（私有网桥 + 192.168.5.2 · 各服务独立 X-Service-Key）</text>
+        <text x="520" y="398" text-anchor="middle" font-size="11" fill="var(--ah-text-secondary)">control-plane ⇄ Bifrost (:15000 代理 &amp; VK 同步) · ⇄ filebase (建项目/秒撤权) · ⇄ agent-platform &amp; mem0 (签沙箱包/秒撤权/审计回流)</text>
+      </svg>
+    </div>
+
+    <!-- Topology 2: Production Cloud K8s / Aliyun ACK -->
+    <div class="svg-box" id="topo-k8s" style="display:none;">
+      <svg viewBox="0 0 1040 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="生产云端 Kubernetes 阿里云 ACK 部署拓扑图">
+        <rect x="20" y="14" width="1000" height="50" rx="8" fill="var(--ah-bg-subtle)" stroke="var(--ah-border-default)"/>
+        <text x="520" y="36" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--ah-text-primary)">阿里云 ALB / K8s Ingress Gateway（TLS 1.3 · WAF · 强制剥离内部 Trusted 头 &amp; 拒绝 /internal/*）</text>
+        <text x="520" y="54" text-anchor="middle" font-size="11" fill="var(--ah-text-muted)">同一套业务镜像与代码，零重写直接通过 Helm Chart (deploy/helm/control-plane) 多副本水平扩容</text>
+
+        <!-- Namespace: control-plane -->
+        <rect x="20" y="88" width="330" height="176" rx="8" fill="var(--ah-accent-subtle)" stroke="var(--ah-accent-solid)" stroke-width="1.5"/>
+        <text x="36" y="110" font-size="13" font-weight="700" fill="var(--ah-accent-fg)">Namespace: control-plane (高可用无状态)</text>
+        <rect x="36" y="124" width="298" height="44" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="185" y="143" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">cp-server Deployment (HPA 2~6 Pods)</text>
+        <text x="185" y="159" text-anchor="middle" font-size="10.5" fill="var(--ah-text-muted)">无状态多副本 · K8s Secret/KMS 注入 CP_MASTER_KEK</text>
+        <rect x="36" y="176" width="298" height="44" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="185" y="195" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ah-text-primary)">cp-worker Deployment (2 Pods 容灾)</text>
+        <text x="185" y="211" text-anchor="middle" font-size="10.5" fill="var(--ah-text-muted)">PG SKIP LOCKED 天然防并发重放 · 5m 对账分布式锁</text>
+        <text x="185" y="248" text-anchor="middle" font-size="10.5" fill="var(--ah-accent-fg)">NetworkPolicy: 仅放行受控业务 Service 访问内部口</text>
+
+        <!-- Namespace: agent-gateway -->
+        <rect x="370" y="88" width="310" height="176" rx="8" fill="var(--ah-warning-subtle)" stroke="var(--ah-warning-border)"/>
+        <text x="386" y="110" font-size="13" font-weight="700" fill="var(--ah-warning-fg)">Namespace: agent-gateway (Bifrost)</text>
+        <rect x="386" y="124" width="278" height="48" rx="5" fill="var(--ah-danger-subtle)" stroke="var(--ah-danger-border)"/>
+        <text x="525" y="144" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ah-danger-fg)">ClusterIP :15000 (零公网暴露)</text>
+        <text x="525" y="161" text-anchor="middle" font-size="10.5" fill="var(--ah-text-primary)">NetworkPolicy 仅放行 control-plane Pod</text>
+        <rect x="386" y="182" width="278" height="42" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="525" y="201" text-anchor="middle" font-size="11.5" fill="var(--ah-text-primary)">ClusterIP :8088 (推理 &amp; MCP 数据面)</text>
+        <text x="525" y="216" text-anchor="middle" font-size="10" fill="var(--ah-text-muted)">独立 PVC / 托管 PG 存配置与日志</text>
+        <text x="525" y="248" text-anchor="middle" font-size="10.5" fill="var(--ah-text-secondary)">支持多副本 + 统一虚拟密钥鉴权</text>
+
+        <!-- Namespace: workloads -->
+        <rect x="700" y="88" width="320" height="176" rx="8" fill="var(--ah-agent-sandbox-subtle)" stroke="var(--ah-agent-sandbox-border)"/>
+        <text x="716" y="110" font-size="13" font-weight="700" fill="var(--ah-agent-sandbox-fg)">业务命名空间（ACK + ACS 沙箱）</text>
+        <rect x="716" y="124" width="288" height="36" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="860" y="146" text-anchor="middle" font-size="11.5" fill="var(--ah-text-primary)">agent-platform-hub + ACS Sandboxes</text>
+        <rect x="716" y="168" width="288" height="36" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="860" y="190" text-anchor="middle" font-size="11.5" fill="var(--ah-text-primary)">viking-bridge + OpenViking + Embedder</text>
+        <rect x="716" y="212" width="288" height="36" rx="5" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="860" y="234" text-anchor="middle" font-size="11.5" fill="var(--ah-text-primary)">filebase (OSS + Collabora + GPU 节点池)</text>
+
+        <!-- Managed Cloud Data Plane -->
+        <rect x="20" y="290" width="1000" height="72" rx="8" fill="var(--ah-bg-surface)" stroke="var(--ah-border-default)"/>
+        <text x="40" y="314" font-size="12.5" font-weight="700" fill="var(--ah-text-primary)">云托管持久化与密钥安全底座（VPC 私有子网 · 零公网 IP）</text>
+        <rect x="40" y="324" width="230" height="28" rx="4" fill="var(--ah-bg-subtle)"/>
+        <text x="155" y="342" text-anchor="middle" font-size="11" fill="var(--ah-text-secondary)">阿里云 RDS PostgreSQL 16 (主备高可用)</text>
+        <rect x="284" y="324" width="220" height="28" rx="4" fill="var(--ah-bg-subtle)"/>
+        <text x="394" y="342" text-anchor="middle" font-size="11" fill="var(--ah-text-secondary)">云 Redis 7 (集群/主从 · authz_epoch)</text>
+        <rect x="518" y="324" width="220" height="28" rx="4" fill="var(--ah-bg-subtle)"/>
+        <text x="628" y="342" text-anchor="middle" font-size="11" fill="var(--ah-text-secondary)">阿里云 OSS (产物/工作区/审计归档)</text>
+        <rect x="752" y="324" width="248" height="28" rx="4" fill="var(--ah-accent-subtle)"/>
+        <text x="876" y="342" text-anchor="middle" font-size="11" fill="var(--ah-accent-fg)">KMS / External Secrets (托管 KEK)</text>
+      </svg>
+    </div>
+
+    <h2 class="section-title">端口规划、网络可达白名单与防火墙红线</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>服务 / 端口</th>
+            <th>允许谁访问（白名单）</th>
+            <th>严禁谁访问（红线）</th>
+            <th>核心隔离措施</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>宿主机 Caddy</strong> <code class="mono">:443 / :80</code></td>
+            <td>内网 / Tailscale 浏览器、DSH、CLI</td>
+            <td>无（唯一对外入口）</td>
+            <td>强制剥离外部 <code>X-Service-Key</code> / <code>X-Tenant-Id</code> / <code>X-Actor-Id</code>；<code>/internal/*</code> 直接 <code>403</code></td>
+          </tr>
+          <tr>
+            <td><strong><code>cp-server</code></strong> <code class="mono">:8400</code></td>
+            <td>宿主机 Caddy、<code>filebase</code>（Docker 网桥）、k3s 经 <code>192.168.5.2:8400</code></td>
+            <td>公网直连、云端沙箱 Pod</td>
+            <td>仅绑 <code>127.0.0.1</code> 与 <code>192.168.5.2</code>；内网接口强验独立 <code>X-Service-Key</code></td>
+          </tr>
+          <tr>
+            <td><strong>本机 Bifrost 管理面</strong> <code class="mono">:15000</code></td>
+            <td><strong>仅限 <code>cp-server</code> 与 <code>cp-worker</code></strong></td>
+            <td><strong>一切浏览器、局域网主机、Tailscale、沙箱</strong></td>
+            <td>Caddy 锁死 <code>127.0.0.1</code> / <code>192.168.5.2</code> + 缺 <code>X-CP-Bifrost-Bridge</code> 头即 <code>403</code></td>
+          </tr>
+          <tr>
+            <td><strong>本机 Bifrost 数据面</strong> <code class="mono">:8088</code></td>
+            <td>沙箱 Pod、本地 CLI、<code>svc-memory-engine</code></td>
+            <td>匿名无 Key 请求、管理 API 路径</td>
+            <td><code>enforce_auth_on_inference=1</code> 强验隔离 VK；拒绝 <code>/api/*</code></td>
+          </tr>
+          <tr>
+            <td><strong><code>cp-postgres</code></strong> <code class="mono">:5432</code> &amp; <strong><code>cp-redis</code></strong> <code class="mono">:6379</code></td>
+            <td><strong>仅限 <code>cp-server</code> 与 <code>cp-worker</code></strong></td>
+            <td>宿主机、k3s、其他容器、外部网络</td>
+            <td>Docker <code>internal: true</code> 私有网桥，<strong>零宿主机端口映射</strong></td>
+          </tr>
+          <tr>
+            <td><strong>下级 <code>/internal/*</code>（撤权/建项目）</strong></td>
+            <td><strong>仅限 <code>cp-worker</code> / <code>cp-server</code></strong></td>
+            <td>浏览器、沙箱 Pod</td>
+            <td>仅私网可达 + 强校验各服务独立 <code>CP_SERVICE_KEY</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:20px;">
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">control-plane 4 容器清单（总内存 &lt; 500 MiB）</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="pill pill-accent mono" style="min-width:96px;justify-content:center;">cp-server</span><span>Rust 单镜像（内嵌 React SPA，~40 MiB），监听 <code>:8400</code></span></li>
+          <li class="perm-li"><span class="pill pill-info mono" style="min-width:96px;justify-content:center;">cp-worker</span><span>同镜像子命令（~30 MiB），Outbox 撤权广播 + 5m Bifrost 对账，<strong>零暴露端口</strong></span></li>
+          <li class="perm-li"><span class="pill mono" style="min-width:96px;justify-content:center;">cp-postgres</span><span><code>postgres:16-alpine</code>（~250 MiB），15 表 + 月分区审计，挂持久化卷</span></li>
+          <li class="perm-li"><span class="pill mono" style="min-width:96px;justify-content:center;">cp-redis</span><span><code>redis:7-alpine</code>（~64 MiB），<code>authz_epoch</code> + 登录防爆破，仅内网</span></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:8px;">首次启动自举（Bootstrap）与 6 项核心密钥</div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">1.</span><span><strong>自动建库与签发密钥</strong>：首次 <code>docker compose up -d</code> 自动跑 <code>0001_init.sql</code>、建 7 角色并生成首代 Ed25519 密钥对。</span></li>
+          <li class="perm-li"><span class="dot-ok">2.</span><span><strong>一次性初始超管密码</strong>：无超管时仅在 <code>stdout</code> 打印一次 16 位强密码（不落日志），首次登录强制改密 + 绑 MFA。</span></li>
+          <li class="perm-li"><span class="dot-warn">3.</span><span><strong>核心密钥分权保管</strong>：<code>CP_MASTER_KEK</code> 与 DB 备份物理分离；<code>agent-platform</code> / <code>filebase</code> / <code>mem0</code> 各用独立 <code>CP_SERVICE_KEY_*</code>，外加 <code>CP_BIFROST_BRIDGE_SECRET</code>。</span></li>
+          <li class="perm-li"><span class="dot-ok">4.</span><span><strong>每日备份 + 灾备一键还原</strong>：<code>pg_dump -Fc</code> + Bifrost <code>ctl.sh backup</code>；还原后 <code>cp-worker</code> 自动全量对账自愈。</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 class="section-title">四步零停机迁移路线（绝不炸现网服务）</h2>
+    <div class="grid-4" style="margin-bottom:20px;">
+      <div class="card">
+        <span class="pill pill-info">Phase A · 并行建塔</span>
+        <div style="font-weight:600;margin:8px 0 4px;">零流量切换</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">拉起控制面、初始化 7 角色、只读收编 Bifrost 现网 4 把 VK 与 5 个 MCP，老业务 100% 照常跑。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-accent">Phase B · 双轨灰度</span>
+        <div style="font-weight:600;margin:8px 0 4px;">新旧验签共存</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">下游集成 <code>cp-auth-sdk</code> 开兼容开关；新沙箱开始走动态三件套与隔离 VK，随时可 10 秒回滚。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-warn">Phase C · 全面收口</span>
+        <div style="font-weight:600;margin:8px 0 4px;">锁死全部旧后门</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">锁死 <code>:15000</code> 回环、退役全局 <code>agent-hub-sandboxes</code>、关闭 <code>AUTH_DEV_TOKEN</code> 与旧 HS256。</div>
+      </div>
+      <div class="card">
+        <span class="pill pill-ok">Phase D · 红蓝演练</span>
+        <div style="font-weight:600;margin:8px 0 4px;">&lt;1 秒全网断电验收</div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">四端并发运行中一键冻结测试号，验证 1 秒全 401、沙箱暂停、Bifrost VK 失活与断网自愈。</div>
+      </div>
+    </div>
+
+    <h2 class="section-title">M0 → M4 研发排期（6~8 周）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>里程碑</th>
+            <th>周期</th>
+            <th>核心交付物</th>
+            <th>关键验收标准（DoD）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>M0 · 骨架与底座</strong></td>
+            <td class="num">1 周</td>
+            <td>Rust Workspace + <code>0001_init.sql</code>(15 表) + <code>cp-crypto</code> + Compose</td>
+            <td>空库幂等迁移成功；<code>/.well-known/jwks.json</code> 吐出 Ed25519 公钥</td>
+          </tr>
+          <tr>
+            <td><strong>M1 · AuthN + RBAC + SDK</strong></td>
+            <td class="num">2 周</td>
+            <td>本地/MFA/PAT + OIDC/LDAP + 5 步裁决器 + Rust/TS <code>cp-auth-sdk</code> + 模拟 API</td>
+            <td>显式 Deny、Agent 权限衰减、Refresh 重放吊销整链单测 100% 绿灯</td>
+          </tr>
+          <tr>
+            <td><strong>M2 · Bifrost 双平面接管</strong></td>
+            <td class="num">1.5~2 周</td>
+            <td><code>:15000</code> RBAC 代理 + Outbox 同步 + 4 VK 收编脚本 + 5min 漂移对账 + 零停机轮换</td>
+            <td>改策略 1 秒同步 Bifrost；手改受管 VK 5 分钟内自愈；租户日志严格隔离</td>
+          </tr>
+          <tr>
+            <td><strong>M3 · 三大业务服务接入</strong></td>
+            <td class="num">1.5 周</td>
+            <td><code>mint-sandbox-bundle</code> + <code>agent-platform</code>/<code>filebase</code>/<code>mem0</code> 全面接入与审计回流</td>
+            <td>「张三的一天」6 幕 E2E 全绿；撤权 &lt; 1 秒拦截全 4 端</td>
+          </tr>
+          <tr>
+            <td><strong>M4 · 管理台与生产交付</strong></td>
+            <td class="num">1~1.5 周</td>
+            <td>遵循 <code>design-spec</code> 的 React 19 管理台 7 模块 + 离线包 + 灾备演练手册</td>
+            <td>Light/Dark WCAG AA 验收通过；删库恢复 + KEK 解密演练通过</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  // === Theme Sync (design-spec shared key: ah-theme-preference) ===
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("btn-theme");
+  function applyTheme(t) {
+    root.setAttribute("data-theme", t);
+    themeBtn.textContent = t === "dark" ? "切换浅色" : "切换暗色";
+    try { localStorage.setItem("ah-theme-preference", t); } catch (_) {}
+  }
+  const savedTheme = (() => { try { return localStorage.getItem("ah-theme-preference"); } catch (_) { return null; } })();
+  applyTheme(savedTheme === "dark" ? "dark" : "light");
+  themeBtn.addEventListener("click", () => {
+    applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  // === Expand All / Print Mode ===
+  const expandBtn = document.getElementById("btn-expand");
+  expandBtn.addEventListener("click", () => {
+    const on = document.body.classList.toggle("expand-all");
+    expandBtn.textContent = on ? "切回分栏视图" : "展开全部 / 打印";
+  });
+
+  // === Tabs ===
+  const tabs = document.querySelectorAll(".tab-btn");
+  const panels = document.querySelectorAll(".panel");
+  tabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.body.classList.remove("expand-all");
+      expandBtn.textContent = "展开全部 / 打印";
+      tabs.forEach((b) => b.classList.remove("active"));
+      panels.forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+
+  // === Interactive Role Simulator Data ===
+  const ROLES = [
+    {
+      id: "platform_super_admin",
+      name: "平台超级管理员",
+      scope: "Platform",
+      desc: "系统最高运维与架构负责人：管租户生死、配企业 SSO、管 Bifrost 上游厂商 API Key 与全局 MCP Server。",
+      agentAllowed: false,
+      ap: [
+        { ok: true, text: "管理全部租户的运维大盘、WarmPool 与调度状态（agent.ops:read）" },
+        { ok: true, text: "可配置兼容 LLM Provider 与全量沙箱策略（L2 需确认）" },
+        { ok: true, text: "可跨项目查看与应急暂停异常沙箱" }
+      ],
+      fb: {
+        caps: ["read", "preview", "download", "upload", "wopi_write", "agent_write", "delete"],
+        dlp: { allow_download: true, allow_print: true, allow_copy: true, watermark: "老王(超管) | 2026-12-22" },
+        notes: ["可代管项目空间与全局 DLP 默认规则", "全部操作记入不可变审计与 Diff"]
+      },
+      mm: {
+        scopes: { personal: ["read","write","delete"], workspace: ["read","write","delete"], team: ["read","write","delete"] },
+        admin: ["memory.proposal:review", "memory.seed:execute", "memory.ops:debug"],
+        notes: ["拥有三域完整读写、审批、Seed 与检索精排调试权"]
+      },
+      bf: {
+        admin: "完全开放（Provider Key / MCP 注册 / 路由 / 全租户日志 / 漂移对账）",
+        models: ["*"],
+        mcps: ["context7:*", "mac_host_monitor:*", "Notion:*", "Vercel:*", "Cloudflare:*"],
+        budget: "$500 / 月（超管 CLI VK）"
+      }
+    },
+    {
+      id: "platform_auditor",
+      name: "平台全局审计员",
+      scope: "Platform",
+      desc: "只看不管的全局合规与风控官：可跨租户查阅所有审计日志、变更 Diff 与健康大盘，零写权限。",
+      agentAllowed: false,
+      ap: [
+        { ok: true, text: "只读查看全局 L1–L3 运维大盘、WarmPool 与会话元数据" },
+        { ok: false, text: "禁止创建、进入、暂停或删除任何沙箱会话" }
+      ],
+      fb: {
+        caps: ["read", "preview"],
+        dlp: { allow_download: false, allow_print: false, allow_copy: false, watermark: "全局审计 | 2026-12-22" },
+        notes: ["仅可只读查阅审计事件与带水印预览", "严禁上传、编辑、下载或删除"]
+      },
+      mm: {
+        scopes: { personal: ["read"], workspace: ["read"], team: ["read"] },
+        admin: ["memory.ops:debug"],
+        notes: ["可做反污染只读检索与查看任务队列", "禁止写入、删除或审批提案"]
+      },
+      bf: {
+        admin: "仅只读：查看供应商列表、MCP 清单、全平台调用日志与成本报表（严禁修改 Key/路由）",
+        models: ["仅只读调试模型（按需）"],
+        mcps: ["无写操作 MCP"],
+        budget: "$10 / 月"
+      }
+    },
+    {
+      id: "tenant_admin",
+      name: "租户管理员",
+      scope: "Tenant",
+      desc: "一家公司/事业部的 IT 负责人（如李敏）：管本公司员工、自定义角色、建项目、定预算、批团队记忆提案。",
+      agentAllowed: true,
+      ap: [
+        { ok: true, text: "管理本租户全部项目的会话、工作区快照与本租户运维大盘" },
+        { ok: true, text: "一键冻结离职员工并自动暂停其所有活跃沙箱" }
+      ],
+      fb: {
+        caps: ["read", "preview", "download", "upload", "wopi_write", "agent_write", "delete"],
+        dlp: { allow_download: true, allow_print: false, allow_copy: false, watermark: "李敏(租户管理) | 2026-12-22" },
+        notes: ["可修改本租户各项目默认 DLP 水印与 OpenViking 同步开关"]
+      },
+      mm: {
+        scopes: { personal: ["read","write","delete"], workspace: ["read","write","delete"], team: ["read","write","delete"] },
+        admin: ["memory.proposal:review", "memory.seed:execute", "memory.ops:debug"],
+        notes: ["负责审批员工提交的 Team 公共记忆提案、执行团队 Seed 灌库"]
+      },
+      bf: {
+        admin: "本租户视角：管本租户项目预算与受管 VK 吊销/轮换、看本租户行隔离日志（无权改平台全局厂商 Key）",
+        models: ["deepseek-v4*", "claude-sonnet-4-6", "gpt-5*"],
+        mcps: ["context7:*", "Notion:*", "Vercel:read", "mac_host_monitor:禁止"],
+        budget: "$200 / 月（租户总预算池 $1000）"
+      }
+    },
+    {
+      id: "tenant_auditor",
+      name: "租户安全审计员",
+      scope: "Tenant",
+      desc: "本公司的安全与数据合规专员（如小赵）：只读核查本租户操作日志、DLP 拦截记录与记忆反污染。",
+      agentAllowed: false,
+      ap: [
+        { ok: true, text: "只读查看本租户会话清单、事件流与用量统计" },
+        { ok: false, text: "禁止进入沙箱终端、禁止增删改会话或配置" }
+      ],
+      fb: {
+        caps: ["read", "preview"],
+        dlp: { allow_download: false, allow_print: false, allow_copy: false, watermark: "小赵(租户审计) | 2026-12-22" },
+        notes: ["仅限只读预览审计对象，强制水印禁下载"]
+      },
+      mm: {
+        scopes: { personal: ["read"], workspace: ["read"], team: ["read"] },
+        admin: ["memory.ops:debug"],
+        notes: ["可使用检索精排调试台核查记忆污染，零修改权"]
+      },
+      bf: {
+        admin: "仅只读：查看本租户调用日志、成本消耗与 VK 同步状态",
+        models: ["无默认推理配额"],
+        mcps: ["全部禁止"],
+        budget: "$0（仅审计不消耗模型）"
+      }
+    },
+    {
+      id: "project_owner",
+      name: "项目负责人",
+      scope: "Project",
+      desc: "具体项目空间的组长：拉本项目成员、配置项目 DLP、管理项目内全部沙箱/文件/记忆与项目预算。",
+      agentAllowed: true,
+      ap: [
+        { ok: true, text: "管理本项目内所有会话（创建/唤醒/暂停/删除）与工作区快照" },
+        { ok: false, text: "无权访问其他未授权项目，无权查看全平台运维大盘" }
+      ],
+      fb: {
+        caps: ["read", "preview", "download", "upload", "wopi_write", "agent_write", "delete"],
+        dlp: { allow_download: true, allow_print: false, allow_copy: false, watermark: "项目组长 | 2026-12-22" },
+        notes: ["拥有本项目完整资料与产物管理权（含删除恢复与改项目 DLP）"]
+      },
+      mm: {
+        scopes: { personal: ["read","write","delete"], workspace: ["read","write","delete"], team: ["read","propose"] },
+        admin: ["memory.seed:execute", "memory.ops:debug"],
+        notes: ["可清理本项目过期记忆、执行项目文档 Seed、向团队库提晋升提案", "不能绕过审批直改全公司 Team 记忆"]
+      },
+      bf: {
+        admin: "无 :15000 全局管理权；可查看本项目 Team 预算消耗",
+        models: ["deepseek-v4*", "claude-sonnet-4-6"],
+        mcps: ["context7:*", "Notion:*", "Vercel:deploy-preview", "mac_host_monitor:禁止"],
+        budget: "$120 / 月（挂在项目 Team 预算池下）"
+      }
+    },
+    {
+      id: "project_member",
+      name: "项目开发成员（最常用）",
+      scope: "Project",
+      desc: "日常干活的研发与业务同学（如张三）：在获准项目内开沙箱、传文件改文档、沉淀记忆、按配额调模型与允许的 MCP。",
+      agentAllowed: true,
+      ap: [
+        { ok: true, text: "在本项目创建/唤醒/暂停自己的云端沙箱与管理个人 DSH 配置" },
+        { ok: false, text: "禁止删除他人会话、禁止看运维大盘、禁止改全局 LLM 供应商" }
+      ],
+      fb: {
+        caps: ["read", "preview", "download", "upload", "wopi_write", "agent_write"],
+        dlp: { allow_download: true, allow_print: false, allow_copy: false, watermark: "张三 | 2026-12-22" },
+        notes: ["可上传资料、Collabora 协同编辑、让 Agent 归档交付物", "默认无权删除项目公共文件"]
+      },
+      mm: {
+        scopes: { personal: ["read","write","delete"], workspace: ["read","write"], team: ["read","propose"] },
+        admin: [],
+        notes: ["自由读写个人与项目记忆；读全公司团队规范；只能提交 Team 提案等待审批"]
+      },
+      bf: {
+        admin: "无管理面权限；仅在「我的凭证」查看个人 CLI VK 用量与一键轮换",
+        models: ["deepseek-v4-flash", "deepseek-v4", "claude-sonnet-4-6"],
+        mcps: ["context7:*", "Notion:read-only", "mac_host_monitor:禁止", "Cloudflare:禁止"],
+        budget: "$50 / 月 · 60 RPM · 200k TPM/h"
+      }
+    },
+    {
+      id: "project_viewer",
+      name: "项目只读成员",
+      scope: "Project",
+      desc: "外部评审、顾问或只读实习生：只看会话记录、带水印在线看文档、检索记忆，零写零改零破坏。",
+      agentAllowed: true,
+      ap: [
+        { ok: true, text: "只读查看本项目会话历史与事件回放" },
+        { ok: false, text: "禁止启动云端沙箱、禁止连入终端 WebSocket" }
+      ],
+      fb: {
+        caps: ["read", "preview"],
+        dlp: { allow_download: false, allow_print: false, allow_copy: false, watermark: "只读访客 | 2026-12-22" },
+        notes: ["仅允许在线预览（Collabora 服务端瓦片 + 强水印），原文件绝不落地浏览器"]
+      },
+      mm: {
+        scopes: { personal: ["read"], workspace: ["read"], team: ["read"] },
+        admin: [],
+        notes: ["仅允许检索阅读项目与团队记忆，禁止写入、删除与提案"]
+      },
+      bf: {
+        admin: "无管理面权限",
+        models: ["deepseek-v4-flash（轻量问答限额）"],
+        mcps: ["context7:*", "其他全部禁止"],
+        budget: "$10 / 月 · 20 RPM"
+      }
+    }
+  ];
+
+  let currentRoleId = "project_member";
+  const roleListEl = document.getElementById("role-list");
+  const chkAgent = document.getElementById("chk-agent");
+  const chkDenyDl = document.getElementById("chk-deny-dl");
+
+  function renderRoleList() {
+    roleListEl.innerHTML = ROLES.map((r) => `
+      <button class="role-item ${r.id === currentRoleId ? "active" : ""}" data-role="${r.id}" type="button">
+        <div class="role-name">
+          <span>${r.name}</span>
+          <span class="pill" style="font-size:10.5px;padding:1px 6px;">${r.scope}</span>
+        </div>
+        <div class="role-sub mono">${r.id}</div>
+      </button>
+    `).join("");
+    roleListEl.querySelectorAll(".role-item").forEach((b) => {
+      b.addEventListener("click", () => {
+        currentRoleId = b.dataset.role;
+        renderRoleList();
+        renderSimulation();
+      });
+    });
+  }
+
+  function renderSimulation() {
+    const r = ROLES.find((x) => x.id === currentRoleId);
+    const isAgent = chkAgent.checked;
+    const denyDl = chkDenyDl.checked;
+
+    // Effective filebase caps & dlp
+    let caps = [...r.fb.caps];
+    const dlp = { ...r.fb.dlp };
+    if (denyDl) {
+      caps = caps.filter((c) => c !== "download");
+      dlp.allow_download = false;
+    }
+    if (isAgent) {
+      // Agent attenuation: no wopi_write in headless sandbox, no delete unless owner explicitly allows
+      caps = caps.filter((c) => c !== "wopi_write" && c !== "delete");
+    }
+
+    // Effective memory scopes & admin perms
+    const memScopes = JSON.parse(JSON.stringify(r.mm.scopes));
+    let memAdmin = isAgent ? [] : [...r.mm.admin];
+    if (isAgent && memScopes.team) {
+      memScopes.team = memScopes.team.filter((a) => a !== "write" && a !== "delete");
+    }
+
+    // Summary Card
+    const summaryEl = document.getElementById("role-summary");
+    summaryEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+        <div style="font-size:16px;font-weight:700;">${r.name} <span class="mono" style="font-size:12px;color:var(--ah-text-muted);font-weight:400;">(${r.id})</span></div>
+        <div style="display:flex;gap:6px;">
+          <span class="pill pill-accent">层级: ${r.scope}</span>
+          ${isAgent ? '<span class="pill pill-sandbox">已启用 Agent 权限衰减</span>' : '<span class="pill">人类直接操作</span>'}
+          ${denyDl ? '<span class="pill pill-danger">叠加 Deny: 禁下载</span>' : ''}
+        </div>
+      </div>
+      <div style="font-size:13.5px;color:var(--ah-text-secondary);">${r.desc}</div>
+      ${isAgent ? '<div style="margin-top:8px;font-size:12.5px;color:var(--ah-agent-sandbox-fg);background:var(--ah-agent-sandbox-subtle);padding:7px 10px;border-radius:6px;border:1px solid var(--ah-agent-sandbox-border);"><strong>衰减铁律生效：</strong>已自动剥离所有 <code>cp.*</code>、<code>bifrost 管理面</code>、<code>memory 审批/直写</code> 与 <code>filebase 删文件/WOPI</code> 权限，且项目白名单死锁在当前挂载项目 <code>["proj_payments"]</code> 内！</div>' : ''}
+    `;
+
+    // 4 Services Grid
+    const svcsEl = document.getElementById("role-services");
+    const bfAdminView = isAgent ? "⛔ 沙箱绝对禁止访问管理面（:15000 与 /bifrost-admin/* 全面拦截）" : r.bf.admin;
+    const bfMcpsView = isAgent ? r.bf.mcps.filter((m) => !m.startsWith("mac_host_monitor")) : r.bf.mcps;
+
+    svcsEl.innerHTML = `
+      <div class="svc-card">
+        <div class="svc-head"><span class="svc-title">1. agent-platform（沙箱与工作区）</span><span class="pill">agent.*</span></div>
+        <ul class="perm-ul">
+          ${r.ap.map((i) => `<li class="perm-li"><span class="${i.ok ? "dot-ok" : "dot-no"}">${i.ok ? "✓" : "✕"}</span><span>${i.text}</span></li>`).join("")}
+          ${isAgent ? '<li class="perm-li"><span class="dot-warn">!</span><span>仅允许回调 <code>/internal/events</code> 与本工作区快照，禁止操控其他沙箱</span></li>' : ''}
+        </ul>
+      </div>
+
+      <div class="svc-card">
+        <div class="svc-head"><span class="svc-title">2. filebase（文件与协同）</span><span class="pill">caps: ${caps.length} 项</span></div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span>签发原子能力：<code class="mono">${caps.join(", ") || "无"}</code></span></li>
+          <li class="perm-li"><span class="${dlp.allow_download ? "dot-ok" : "dot-no"}">${dlp.allow_download ? "✓" : "✕"}</span><span>原文件下载：<strong>${dlp.allow_download ? "允许" : "硬阻断 (403)"}</strong> · 水印：<code class="mono">${dlp.watermark}</code></span></li>
+          ${r.fb.notes.map((n) => `<li class="perm-li"><span class="dot-warn">•</span><span>${n}</span></li>`).join("")}
+        </ul>
+      </div>
+
+      <div class="svc-card">
+        <div class="svc-head"><span class="svc-title">3. mem0（三域共享记忆）</span><span class="pill">memory.*</span></div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="dot-ok">✓</span><span><code>personal</code>: <code class="mono">${memScopes.personal.join("/")}</code> · <code>workspace</code>: <code class="mono">${memScopes.workspace.join("/")}</code></span></li>
+          <li class="perm-li"><span class="${memScopes.team.includes("write") ? "dot-ok" : "dot-warn"}">${memScopes.team.includes("write") ? "✓" : "•"}</span><span><code>team</code> 公共层：<code class="mono">${memScopes.team.join("/")}</code></span></li>
+          <li class="perm-li"><span class="${memAdmin.length ? "dot-ok" : "dot-no"}">${memAdmin.length ? "✓" : "✕"}</span><span>管理能力：<code class="mono">${memAdmin.length ? memAdmin.join(", ") : "无（普通成员/沙箱不可审批或调试）"}</code></span></li>
+        </ul>
+      </div>
+
+      <div class="svc-card">
+        <div class="svc-head"><span class="svc-title">4. 本机 Bifrost（模型 &amp; MCP）</span><span class="pill pill-warn">双平面</span></div>
+        <ul class="perm-ul">
+          <li class="perm-li"><span class="${isAgent || r.scope === "Project" ? "dot-no" : "dot-ok"}">${isAgent || r.scope === "Project" ? "✕" : "✓"}</span><span><strong>管理面</strong>：${bfAdminView}</span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>允许模型</strong>：<code class="mono">${r.bf.models.join(", ")}</code></span></li>
+          <li class="perm-li"><span class="dot-ok">✓</span><span><strong>MCP 工具白名单</strong>：<code class="mono">${bfMcpsView.join(", ")}</code></span></li>
+          <li class="perm-li"><span class="dot-warn">$</span><span><strong>隔离 VK 预算</strong>：${r.bf.budget}</span></li>
+        </ul>
+      </div>
+    `;
+
+    // Live JSON Preview
+    document.getElementById("sim-badge").textContent = (isAgent ? "agent_runtime (衰减)" : "human") + " · Ed25519";
+    const preview = {
+      principal_mode: isAgent ? "agent_runtime (attenuated)" : "human",
+      role: r.id,
+      explicit_deny_applied: denyDl ? ["filebase.artifact:download"] : [],
+      filebase_capability_jwt: {
+        iss: "control-plane",
+        aud: "filebase",
+        allowed_projects: ["proj_payments"],
+        caps,
+        dlp
+      },
+      memory_capability_jwt: {
+        iss: "control-plane",
+        aud: "mem0",
+        workspace_id: "proj_payments",
+        scope_rights: memScopes,
+        admin_perms: memAdmin
+      },
+      bifrost_virtual_key_policy: {
+        vk_kind: isAgent ? "vk_user_project (沙箱隔离钥匙)" : "vk_user_cli (个人 CLI 钥匙)",
+        allowed_models: r.bf.models,
+        mcp_allowlist: bfMcpsView,
+        budget: r.bf.budget
+      }
+    };
+    document.getElementById("sim-json").textContent = JSON.stringify(preview, null, 2);
+  }
+
+  chkAgent.addEventListener("change", renderSimulation);
+  chkDenyDl.addEventListener("change", renderSimulation);
+  renderRoleList();
+  renderSimulation();
+
+  // === Interactive Story Stepper ("张三的一天") ===
+  const STEPS = [
+    {
+      short: "入职与配权",
+      title: "第 1 幕：管理员拉张三进「支付项目」，四端自动就绪",
+      desc: "租户管理员李敏在控制面里把张三加入「支付重构项目（proj_payments）」并赋予 project_member 角色（绑定默认开发策略模板）。李敏只点了一次保存，后台自动联动全部下游。",
+      lit: ["cp", "fb", "bf"],
+      danger: false,
+      acts: {
+        cp: "写入 role_bindings + 同事务写 outbox_events + 记变更 Diff 审计",
+        ap: "待命（无需预建表，运行时认公钥）",
+        fb: "若为新项目，通过 Trusted 接口同步创建同 UUID 项目容器",
+        mm: "待命（按 project_id 映射 workspace 记忆域）",
+        bf: "Outbox 自动同步：确保 Team(支付项目) 存在，并为张三创建隔离 VK（限模型/MCP/$50）"
+      },
+      payload: `POST /api/v1/role-bindings\n{\n  "principal_id": "u_zhangsan",\n  "role": "project_member",\n  "scope_type": "project",\n  "project_id": "proj_payments",\n  "effect": "allow"\n}`,
+      why: "一次授权、四端生效：不需要管理员再去 agent-platform 配工作区、去 filebase 加成员、去 Bifrost 手工敲 Virtual Key。"
+    },
+    {
+      short: "登录进平台",
+      title: "第 2 幕：张三通过飞书 SSO（或本地账密+MFA）登录",
+      desc: "张三打开统一门户，点击企业飞书 SSO（或在离线机房用本地密码+TOTP 动态码登录）。认证通过后，控制面签发 15 分钟短效 Ed25519 Access JWT 和 7 天可轮换 HttpOnly Refresh Cookie。",
+      lit: ["cp"],
+      danger: false,
+      acts: {
+        cp: "校验凭据 / 飞书 OIDC 回调 → 签发 Ed25519 Access JWT (authz_epoch=1)",
+        ap: "未触发",
+        fb: "未触发",
+        mm: "未触发",
+        bf: "未触发"
+      },
+      payload: `Ed25519 JWT (typ: "cp.access", TTL: 15m)\n{\n  "sub": "u_zhangsan",\n  "tenant_id": "t_acme",\n  "authz_epoch": 1,\n  "kid": "cp-ed25519-2026-12"\n}`,
+      why: "兼容离线单机和企业内网；Refresh Token 每次刷新自动轮换，一旦发现旧票被黑客重放，立刻吊销整条登录家族链。"
+    },
+    {
+      short: "启动云端沙箱",
+      title: "第 3 幕：在 DSH 开启「支付项目」云端沙箱，动态领隔离三件套",
+      desc: "张三点击启动云端沙箱。agent-platform 用公钥 0.1ms 验完张三的票后，以内网 Trusted 模式向控制面申领本次沙箱专用的“三件套凭证”并注入 /run/dsh/session.env。",
+      lit: ["cp", "ap"],
+      danger: false,
+      acts: {
+        cp: "执行「Agent 权限衰减交集」，签发三件套 + 解密下发张三的支付项目隔离 VK",
+        ap: "验证 agent.session:write + 并发配额 → 拉起 OpenKruise 沙箱并注入 /run/dsh/session.env",
+        fb: "待命（沙箱已拿到仅限 proj_payments 的短效门票）",
+        mm: "待命（沙箱已拿到锁定 workspace=proj_payments 的记忆门票）",
+        bf: "待命（沙箱不再使用全局超级 Key，改持张三的隔离 VK）"
+      },
+      payload: `POST /internal/v1/tokens/mint-sandbox-bundle\n→ 返回 4 件最小权限凭证：\n  1. sandbox_jwt (typ=cp.sandbox, 衰减权限)\n  2. filebase_token (allowed_projects=["proj_payments"])\n  3. memory_token (workspace="proj_payments")\n  4. bifrost_virtual_key ("sk-bf-9a2f..." 隔离副卡)`,
+      why: "彻底消灭全平台共用一把超级 Bifrost Key 的隐患！且沙箱配置绝不写入 /workspace，避免被快照打包泄露。"
+    },
+    {
+      short: "传文件与协同",
+      title: "第 4 幕：上传财报 PDF、Collabora 协同编辑与防泄密水印",
+      desc: "张三拖拽上传财报并打开 Word 在线协同编辑。filebase 本地验完 Capability JWT 后，放行 RustFS 直传，并在 Collabora 渲染画面上强制打上「张三 | 2026-12-22」水印；Agent 用 MCP 读取解析后的 Markdown。",
+      lit: ["fb"],
+      danger: false,
+      acts: {
+        cp: "零阻塞！（filebase 凭本地公钥 0.1ms 独立验签）",
+        ap: "沙箱内 DSH MCP 客户端透传 Filebase 门票",
+        fb: "验签 + 查 Redis 吊销表 → 直传 RustFS / 开 Collabora WOPI / 强制水印禁下载 / 记审计",
+        mm: "filebase Outbox 自动把干净派生 Markdown 推给 OpenViking 索引",
+        bf: "未触发"
+      },
+      payload: `Filebase Capability JWT 核验结果：\n  allowed_projects: ["proj_payments"]  ✓ 匹配\n  caps: ["read","preview","upload","wopi_write","agent_write"] ✓\n  dlp.allow_download: false → 点击原文件下载直接 403！`,
+      why: "就算沙箱读到恶意文档遭遇 Prompt Injection 想偷「财务项目」的文件，因为门票里只有 proj_payments，filebase 本地 0.1ms 直接拦截。"
+    },
+    {
+      short: "记忆与模型调用",
+      title: "第 5 幕：读写三层记忆、提团队提案、按角色调模型与 MCP",
+      desc: "会话结束时沙箱将架构决策异步写入项目记忆；想升格为全公司规范时提交 Team 提案等李敏审批。调模型与 MCP 时，Bifrost 按张三的隔离 VK 精准放行 deepseek-v4 与 context7，拦截越权的 mac_host_monitor。",
+      lit: ["mm", "bf"],
+      danger: false,
+      acts: {
+        cp: "零阻塞！（mem0 本地验公钥，Bifrost 本地校验 VK 策略）",
+        ap: "会话闲置触发事件脱敏回调 mem0",
+        fb: "未触发",
+        mm: "放行 personal/workspace 写入；team 直写被拒，引导提交 proposal 等待管理员审批",
+        bf: "放行 deepseek-v4 与 context7 MCP；拦截 mac_host_monitor (403)；超 $50 预算自动限停"
+      },
+      payload: `沙箱调 Bifrost :8088/mcp (tools/call: mac_host_monitor)\n  Bearer sk-bf-9a2f... (张三的支付项目隔离 VK)\n  → Bifrost 核对 mcp_configs: mac_host_monitor=[]\n  → 立刻返回 403 Forbidden！`,
+      why: "核心数据面请求 100% 不绕道控制面，延迟零增加；同时通过隔离 VK 把每笔 Token 账单精确算到「甲公司 → 支付项目 → 张三」头上。"
+    },
+    {
+      short: "离职秒级封杀",
+      title: "第 6 幕：张三离职 —— 李敏点下「冻结账号」，1 秒全网断电！",
+      desc: "李敏在控制面输入确认词（Type-to-Confirm）点击「冻结张三」。控制面在一个数据库事务内改状态、把 authz_epoch + 1、吊销全部会话与 PAT，并由 Worker 并发向 4 大服务广播紧急封杀令。",
+      lit: ["cp", "ap", "fb", "mm", "bf"],
+      danger: true,
+      acts: {
+        cp: "status=disabled · authz_epoch+1 · 吊销所有 Refresh/PAT · 写不可变 Diff 审计",
+        ap: "收到 /internal/auth/revoke → 踢断活跃 WebSocket 终端 + 自动暂停张三的沙箱！",
+        fb: "收到 /internal/tokens/revoke → 写 Redis 黑名单，打开的编辑/MCP 瞬间 401！",
+        mm: "收到 /internal/auth/revoke → 写 Redis 黑名单，所有记忆读写瞬间 401！",
+        bf: "收到 PUT /virtual-keys/{id} {is_active:false} → 沙箱与本地 CLI 调模型/MCP 瞬间 401！"
+      },
+      payload: `全网秒级撤权实测目标 (< 1000ms)：\n  [T+120ms] control-plane 吊销会话与 PAT\n  [T+280ms] filebase & mem0 Redis 拉黑生效 (旧票全 401)\n  [T+420ms] bifrost 全部关联 VK 置 is_active=false (模型/MCP 全 401)\n  [T+550ms] agent-platform 断开 WS 并暂停活跃沙箱`,
+      why: "彻底告别“员工离职一周还能用公司 API Key 刷大模型、还能从本地 CLI 读知识库”的运维噩梦；即使某个服务当时恰好重启，Outbox 重试 + 5 分钟对账也会在恢复瞬间补刀封死。"
+    }
+  ];
+
+  let curStep = 0;
+  const stepperNav = document.getElementById("stepper-nav");
+
+  function renderStepper() {
+    stepperNav.innerHTML = STEPS.map((s, idx) => `
+      <button class="step-pill ${idx === curStep ? "active" : ""}" data-step="${idx}" type="button">
+        <div class="step-idx">STEP 0${idx + 1}</div>
+        <div class="step-lbl">${s.short}</div>
+      </button>
+    `).join("");
+    stepperNav.querySelectorAll(".step-pill").forEach((b) => {
+      b.addEventListener("click", () => {
+        curStep = Number(b.dataset.step);
+        renderStepper();
+      });
+    });
+
+    const st = STEPS[curStep];
+    document.getElementById("st-badge").textContent = `第 ${curStep + 1} / ${STEPS.length} 幕`;
+    document.getElementById("st-badge").className = "pill mono " + (st.danger ? "pill-danger" : "pill-accent");
+    document.getElementById("st-title").textContent = st.title;
+    document.getElementById("st-desc").textContent = st.desc;
+    document.getElementById("st-payload").textContent = st.payload;
+    document.getElementById("st-why").textContent = st.why;
+
+    const whyBox = document.getElementById("st-why-box");
+    const whyTitle = document.getElementById("st-why-title");
+    if (st.danger) {
+      whyBox.style.background = "var(--ah-danger-subtle)";
+      whyBox.style.borderColor = "var(--ah-danger-border)";
+      whyTitle.style.color = "var(--ah-danger-fg)";
+      whyTitle.textContent = "秒级封杀闭环保障";
+    } else {
+      whyBox.style.background = "var(--ah-success-subtle)";
+      whyBox.style.borderColor = "var(--ah-success-border)";
+      whyTitle.style.color = "var(--ah-success-fg)";
+      whyTitle.textContent = "为什么这样设计安全又好用？";
+    }
+
+    const nodeMeta = [
+      { key: "cp", label: "Control Plane (总控)" },
+      { key: "ap", label: "agent-platform" },
+      { key: "fb", label: "filebase" },
+      { key: "mm", label: "mem0 (viking-bridge)" },
+      { key: "bf", label: "本机 Bifrost" }
+    ];
+    document.getElementById("st-nodes").innerHTML = nodeMeta.map((n) => {
+      const isLit = st.lit.includes(n.key);
+      const cls = isLit ? (st.danger ? "s-node lit-danger" : "s-node lit") : "s-node";
+      return `
+        <div class="${cls}">
+          <div class="s-node-name">${n.label}</div>
+          <div class="s-node-act">${st.acts[n.key]}</div>
+        </div>
+      `;
+    }).join("");
+
+    document.getElementById("st-prev").disabled = curStep === 0;
+    document.getElementById("st-next").disabled = curStep === STEPS.length - 1;
+  }
+
+  document.getElementById("st-prev").addEventListener("click", () => {
+    if (curStep > 0) { curStep--; renderStepper(); }
+  });
+  document.getElementById("st-next").addEventListener("click", () => {
+    if (curStep < STEPS.length - 1) { curStep++; renderStepper(); }
+  });
+  renderStepper();
+
+  // === Interactive Control Loops Drill ("在控制面点一个按钮 -> 4 端反应") ===
+  const CTRL_SCENARIOS = [
+    {
+      id: "create_project",
+      label: "1. 新建项目「支付重构」",
+      desc: "租户管理员李敏在控制面新建项目空间 proj_payments，勾选开通全部 4 个服务并设置默认防下载水印。",
+      sla: "同步耗时 < 1 秒",
+      loops: ["L2"],
+      danger: false,
+      reactions: {
+        ap: "无需提前建表；立即可凭该 project_id 创建隔离沙箱与工作区快照。",
+        fb: "控制面以 Trusted 头调 POST /internal/projects，自动落库同 UUID 项目与默认 DLP。",
+        mm: "无需提前建表；按统一键 t:{tid}:w:proj_payments 自动隔离该项目记忆域。",
+        bf: "Outbox 自动调 POST /api/governance/teams，在租户 Customer 下新建对应 Team 与月预算池。"
+      }
+    },
+    {
+      id: "add_member",
+      label: "2. 拉张三进项目（开发角色）",
+      desc: "李敏把张三加入「支付重构」，赋予 project_member 角色，关联「标准开发策略模板」（限 deepseek/sonnet、context7、$50/月）。",
+      sla: "同步耗时 < 1 秒",
+      loops: ["L1", "L2"],
+      danger: false,
+      reactions: {
+        ap: "张三下次打开 DSH 启沙箱时，hub-server 调 mint-sandbox-bundle 立刻拿到衰减四件套与隔离 VK。",
+        fb: "张三浏览器新换的 Capability JWT 自动包含 proj_payments 与 6 项原子 caps + 张三水印。",
+        mm: "张三新换的 Memory JWT 自动开启 personal(rw) / workspace(rw) / team(read+propose)。",
+        bf: "Outbox 自动为张三签发两把独立钥匙：vk_user_project（沙箱专用）与 vk_user_cli（本机 CLI）。"
+      }
+    },
+    {
+      id: "tighten_policy",
+      label: "3. 策略收紧（禁某模型 / 禁下载）",
+      desc: "安全员在控制面编辑策略模板：从允许列表删掉高价模型、把 Notion MCP 改为只读、将 DLP allow_download 改为 false。",
+      sla: "全网生效 < 1 秒",
+      loops: ["L1", "L2", "L4"],
+      danger: false,
+      reactions: {
+        ap: "下次沙箱唤醒或续签拿到最新策略约束；并发沙箱配额即时更新。",
+        fb: "控制面广播轻量撤权触发静默换票，新票自动剔除 download 能力且 dlp.allow_download=false。",
+        mm: "如涉及记忆范围变更则同路径触发静默换票；原有记忆数据不受损。",
+        bf: "Outbox 批量调用 PUT /api/governance/virtual-keys/{id}，瞬间收紧所有关联成员的模型与 MCP 工具白名单。"
+      }
+    },
+    {
+      id: "remove_project",
+      label: "4. 把张三移出「支付项目」",
+      desc: "张三调岗离开支付组，李敏删除他在 proj_payments 的 role_binding（保留他在其他正常项目的权限）。",
+      sla: "精准切断 < 1 秒",
+      loops: ["L2", "L4"],
+      danger: false,
+      reactions: {
+        ap: "收到 POST /internal/auth/revoke(actor, project)：仅断开张三在支付项目的 WS 并暂停该项目沙箱，其他项目不受影响。",
+        fb: "收到 POST /internal/tokens/revoke(actor, project)：支付项目旧票瞬间 401，并触发清理 OpenViking 越权索引。",
+        mm: "收到 POST /internal/auth/revoke(actor, project)：禁止再读写支付项目 workspace 记忆。",
+        bf: "Outbox 仅把张三的 vk_user_project(支付) 置为 is_active=false，个人 CLI 与其他项目 VK 照常工作。"
+      }
+    },
+    {
+      id: "freeze_user",
+      label: "5. 冻结离职员工张三（紧急拉闸）",
+      desc: "张三离职，李敏在控制面输入 Type-to-Confirm 确认词，点击「冻结账号」。",
+      sla: "4 端全拦截 < 1 秒",
+      loops: ["L4", "L5"],
+      danger: true,
+      reactions: {
+        ap: "写 Redis 拉黑 + 切断 ActiveWsRegistry 中张三全部 WebSocket 终端 + 自动 pause 全部活跃沙箱。",
+        fb: "写 Redis actor 黑名单：所有浏览器预览、上传、Collabora WOPI 保存和沙箱 MCP 瞬间返回 401。",
+        mm: "写 Redis actor 黑名单：所有三域记忆搜索、写入、管理台接口瞬间返回 401。",
+        bf: "张三名下全部沙箱 VK 与本机 CLI VK 瞬间置 is_active=false，模型推理与 MCP 调用全 401！"
+      }
+    },
+    {
+      id: "admin_proxy_drift",
+      label: "6. 改 Bifrost 厂商 Key / 漂移自愈",
+      desc: "超管通过控制面修改 Bifrost 上游 Provider，或发生“Bifrost 短暂断网 / 有人私下改了受管 VK”异常。",
+      sla: "代理实时 / 5 分钟自愈",
+      loops: ["L3", "L5"],
+      danger: false,
+      reactions: {
+        ap: "无影响（运行中沙箱持续使用本地有效凭证）。",
+        fb: "所有审计事件照常异步回流至控制面统一审计中心。",
+        mm: "无影响（抽取服务账号 VK 由控制面统一守护）。",
+        bf: ":15000 已锁回环，正常修改走总控 /bifrost-admin/* 验 RBAC + 记 Before/After Diff；若发现受管 VK 漂移，5 分钟对账器自动强制刷回总控版本！"
+      }
+    }
+  ];
+
+  const LOOP_META = [
+    { key: "L1", name: "① 入口发证控制", sub: "Ed25519 短效门票写死权限" },
+    { key: "L2", name: "② 声明式编排下发", sub: "PG Outbox 主动推配置/VK" },
+    { key: "L3", name: "③ 管理面代理收口", sub: ":15000 强制过总控安检门" },
+    { key: "L4", name: "④ 秒级紧急拉闸", sub: "4 路并发撤权 &lt;1s 断电" },
+    { key: "L5", name: "⑤ 5 分钟巡检自愈", sub: "漂移强制覆写 + 审计回流" }
+  ];
+
+  let curCtrlId = CTRL_SCENARIOS[0].id;
+  const ctrlActionsEl = document.getElementById("ctrl-actions");
+
+  function renderCtrlDrill() {
+    ctrlActionsEl.innerHTML = CTRL_SCENARIOS.map((sc) => `
+      <button class="btn ${sc.id === curCtrlId ? "btn-primary" : ""}" data-ctrl="${sc.id}" type="button">${sc.label}</button>
+    `).join("");
+    ctrlActionsEl.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => {
+        curCtrlId = b.dataset.ctrl;
+        renderCtrlDrill();
+      });
+    });
+
+    const sc = CTRL_SCENARIOS.find((x) => x.id === curCtrlId);
+    document.getElementById("ctrl-title").textContent = sc.label;
+    document.getElementById("ctrl-desc").textContent = sc.desc;
+    const slaEl = document.getElementById("ctrl-sla");
+    slaEl.textContent = sc.sla;
+    slaEl.className = "pill mono " + (sc.danger ? "pill-danger" : "pill-ok");
+
+    document.getElementById("ctrl-loops").innerHTML = LOOP_META.map((lp) => {
+      const lit = sc.loops.includes(lp.key);
+      const cls = lit ? (sc.danger ? "s-node lit-danger" : "s-node lit") : "s-node";
+      return `<div class="${cls}"><div class="s-node-name">${lp.name}</div><div class="s-node-act">${lp.sub}</div></div>`;
+    }).join("");
+
+    const svcRows = [
+      { key: "ap", title: "1. agent-platform", tag: "沙箱与终端" },
+      { key: "fb", title: "2. filebase", tag: "文件与 WOPI" },
+      { key: "mm", title: "3. mem0 (viking-bridge)", tag: "三域记忆" },
+      { key: "bf", title: "4. 本机 Bifrost", tag: "模型与 MCP" }
+    ];
+    document.getElementById("ctrl-reactions").innerHTML = svcRows.map((s) => `
+      <div class="svc-card">
+        <div class="svc-head"><span class="svc-title">${s.title}</span><span class="pill ${sc.danger ? "pill-danger" : ""}">${s.tag}</span></div>
+        <div style="font-size:12.5px;color:var(--ah-text-secondary);">${sc.reactions[s.key]}</div>
+      </div>
+    `).join("");
+  }
+  renderCtrlDrill();
+
+  // === Deploy Topology Mode Switch (Mac mini Hybrid vs Cloud K8s) ===
+  const dSwitch = document.getElementById("deploy-mode-switch");
+  const topoMac = document.getElementById("topo-macmini");
+  const topoK8s = document.getElementById("topo-k8s");
+  if (dSwitch && topoMac && topoK8s) {
+    dSwitch.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => {
+        const mode = b.dataset.dmode;
+        dSwitch.querySelectorAll("button").forEach((x) => x.classList.remove("btn-primary"));
+        b.classList.add("btn-primary");
+        topoMac.style.display = mode === "macmini" ? "block" : "none";
+        topoK8s.style.display = mode === "k8s" ? "block" : "none";
+      });
+    });
+  }
+
+  // === Interactive DDD Bounded Context Inspector ===
+  const DDD_BCS = [
+    {
+      id: "authorization",
+      label: "BC-3 · authorization ★ (3表)",
+      badge: "核心域 Core Domain",
+      pillClass: "pill-accent",
+      tables: ["roles", "role_bindings", "policy_profiles"],
+      summary: "控制面大脑：负责角色定义、策略模板、三层绑定与纯内存 5 步权限裁决，零数据库/HTTP 依赖。",
+      aggregates: [
+        {
+          name: "Role（角色定义）",
+          table: "roles",
+          vos: "RoleId · RoleSlug · ScopeLevel(Platform|Tenant|Project) · PermissionSet",
+          invariants: [
+            "7 个系统内置角色 (is_system=true) 严禁删除与修改 slug",
+            "租户自定义角色严禁塞入 Platform 专属权限码（防越权提权）"
+          ],
+          events: ["RoleCreated", "RolePermissionsChanged", "RoleDeleted"]
+        },
+        {
+          name: "PolicyProfile（策略模板）",
+          table: "policy_profiles",
+          vos: "BifrostPolicySpec(模型/MCP/预算/限流) · FilebaseDlpPolicy · AgentLimitsSpec · PolicyHash",
+          invariants: [
+            "预算、RPM/TPM、并发沙箱数强校验非负且合法",
+            "每次变更递增 version 并算出确定性 SHA-256 PolicyHash"
+          ],
+          events: ["PolicyProfileCreated", "PolicyProfileUpdated"]
+        },
+        {
+          name: "RoleBinding（核心授权绑定）",
+          table: "role_bindings",
+          vos: "ScopeRef Enum(Platform | Tenant(tid) | Project(tid,pid)) · BindingEffect(Allow|Deny) · ExpiresAt",
+          invariants: [
+            "Rust Enum 类型层锁死三层作用域一致性，与 Role.scope_level 强匹配",
+            "显式 Deny 永远覆盖 Allow（一票否决）；过期绑定裁决自动忽略"
+          ],
+          events: ["RoleBindingGranted", "RoleBindingRevoked", "ExplicitDenyApplied"]
+        },
+        {
+          name: "3 个纯内存领域服务",
+          table: "无状态纯函数",
+          vos: "AuthorizationEvaluator · AgentPrivilegeAttenuator · LastSuperAdminGuard",
+          invariants: [
+            "5 步裁决产出带命中来源 ExplainTrace 的 EffectiveAuthorization",
+            "Agent 衰减器硬剥离全部 cp.* / bifrost 管理权并收缩到挂载项目交集"
+          ],
+          events: ["(无状态计算 / 守卫拦截)"]
+        }
+      ]
+    },
+    {
+      id: "identity",
+      label: "BC-1 · identity (6表)",
+      badge: "支撑域 · 身份与认证",
+      pillClass: "pill-info",
+      tables: ["principals", "local_credentials", "idp_providers", "idp_links", "auth_sessions", "access_tokens"],
+      summary: "管「你是谁」与登录凭证：本地密码 + TOTP MFA、企业 OIDC/OAuth2/LDAP、Refresh 家族轮换、PAT 与撤权版本号。",
+      aggregates: [
+        {
+          name: "Principal（统一账号主体）",
+          table: "principals + local_credentials + idp_links",
+          vos: "PrincipalKind(Human|ServiceAccount) · PrincipalStatus · AuthzEpoch · 内嵌 LocalCredential & IdpLink",
+          invariants: [
+            "ServiceAccount 严禁拥有密码凭证或浏览器登录会话",
+            "连续 5 次登录密码错误锁 15 分钟；冻结账号必原子递增 authz_epoch + 1"
+          ],
+          events: ["PrincipalCreated", "PrincipalDisabled", "AuthzEpochBumped"]
+        },
+        {
+          name: "AuthSession（浏览器会话链）",
+          table: "auth_sessions",
+          vos: "SessionId · TokenFamilyId · RefreshTokenHash(SHA-256) · AuthMethod",
+          invariants: [
+            "Refresh Token 一次性轮换使用",
+            "检测到已轮换旧票重放 → 立即吊销整个 TokenFamilyId 家族链"
+          ],
+          events: ["SessionEstablished", "SessionRotated", "SessionFamilyCompromised"]
+        },
+        {
+          name: "AccessToken（PAT / 服务钥匙）",
+          table: "access_tokens",
+          vos: "TokenPrefix(cp_pat_xxxx) · TokenHash(SHA-256) · TokenScopeConstraint",
+          invariants: [
+            "库内永不存明文，仅创建瞬时回显一次；吊销后永不可复启",
+            "最终能力 = TokenScopeConstraint ∩ 所属 Principal 实时权限"
+          ],
+          events: ["AccessTokenIssued", "AccessTokenRevoked"]
+        },
+        {
+          name: "IdpProvider（外部企业身份源）",
+          table: "idp_providers",
+          vos: "IdpSlug · IdpProtocol(Oidc|OAuth2|Ldap) · EncryptedSecrets · GroupRoleMapping[]",
+          invariants: [
+            "Client Secret / LDAP Bind 密码必须 AES-256-GCM 密文落库",
+            "支持按企业群组自动同步与回收角色绑定"
+          ],
+          events: ["IdpProviderConfigured", "IdpGroupsSynced"]
+        }
+      ]
+    },
+    {
+      id: "organization",
+      label: "BC-2 · organization (2表)",
+      badge: "支撑域 · 组织与空间",
+      pillClass: "pill-sandbox",
+      tables: ["tenants", "projects"],
+      summary: "全网 4 套服务共用的租户与项目 UUID 唯一真源，负责生命周期状态与顶层配额。",
+      aggregates: [
+        {
+          name: "Tenant（租户 / 公司）",
+          table: "tenants",
+          vos: "TenantId · TenantSlug · TenantStatus(Active|Suspended|Archived) · TenantQuotas",
+          invariants: [
+            "slug 全局唯一；Suspended 冻结态阻断本租户一切新签票并触发停用 Bifrost 钥匙",
+            "配额上限（项目数、沙箱数、月预算）强制非负校验"
+          ],
+          events: ["TenantCreated", "TenantSuspended", "TenantQuotasUpdated"]
+        },
+        {
+          name: "Project（项目空间真源）",
+          table: "projects",
+          vos: "ProjectId(四端同号 UUID) · ProjectSlug · EnabledServices · DefaultPolicyId",
+          invariants: [
+            "归属唯一 Tenant，租户内 slug 唯一；归档后只读禁写",
+            "新建或修改默认 DLP 必发事件驱动 Filebase 与 Bifrost Team 同步"
+          ],
+          events: ["ProjectCreated", "ProjectUpdated", "ProjectArchived"]
+        }
+      ]
+    },
+    {
+      id: "token_issuance",
+      label: "BC-4 · token_issuance (1表)",
+      badge: "支撑域 · 签票与密钥环",
+      pillClass: "pill-accent",
+      tables: ["signing_keys"],
+      summary: "总控防伪印钞厂：管 Ed25519 密钥轮换、暴露 /.well-known/jwks.json 并签发 4 类标准短效票。",
+      aggregates: [
+        {
+          name: "SigningKey（Ed25519 密钥环）",
+          table: "signing_keys",
+          vos: "KeyId(kid) · PublicJwk · EncryptedPrivateKey(AES-GCM) · Status(Active|VerifyOnly|Retired)",
+          invariants: [
+            "全系统任意时刻有且仅有 1 把 Active 私钥用于签名",
+            "轮换后旧私钥降为 VerifyOnly 保留 ≥ 24h，确保下游双公钥平滑过渡"
+          ],
+          events: ["SigningKeyRotated", "SigningKeyRetired"]
+        },
+        {
+          name: "TokenMintingService（领域服务）",
+          table: "无状态签票服务",
+          vos: "SessionTokenPair · FilebaseCapJwt · MemoryCapJwt · SandboxTokenBundle",
+          invariants: [
+            "严格分离 aud 与 typ 防止跨服务混用令牌",
+            "DLP 禁下载时同步从 Filebase caps 剔除 download；沙箱 sub 恒为真实主人 ID"
+          ],
+          events: ["SandboxBundleMinted"]
+        }
+      ]
+    },
+    {
+      id: "governance_sync",
+      label: "BC-5 · governance_sync (2表)",
+      badge: "防腐层 ACL · 编排与撤权",
+      pillClass: "pill-warn",
+      tables: ["bifrost_bindings", "outbox_events"],
+      summary: "把控制面领域变更翻译并可靠同步给 4 个下级服务，通过 Outbox + 5 分钟漂移对账兜底最终一致。",
+      aggregates: [
+        {
+          name: "BifrostBinding（治理同步映射）",
+          table: "bifrost_bindings",
+          vos: "EntityKind(Customer|Team|VkCli|VkProj|VkSvc) · EncryptedVk · desired_hash vs applied_hash",
+          invariants: [
+            "期望哈希与已应用哈希不一致必标 Pending/Drift 并触发覆写同步",
+            "仅接管带 cp: 前缀与 managed_by=control-plane 的受控对象"
+          ],
+          events: ["BifrostObjectSynced", "BifrostDriftDetected", "BifrostVkRotated"]
+        },
+        {
+          name: "OutboxMessage（事务发件箱）",
+          table: "outbox_events",
+          vos: "OutboxId · AggregateKey(串行分桶) · RetrySchedule · OutboxStatus",
+          invariants: [
+            "与业务聚合变更落同一个 PG 事务，100% 不丢通知",
+            "按 AggregateKey 同桶串行防止对同一 VK 并发乱序覆写"
+          ],
+          events: ["OutboxDeadLettered", "GlobalRevocationDispatched"]
+        }
+      ]
+    },
+    {
+      id: "audit",
+      label: "BC-6 · audit (1表·月分区)",
+      badge: "通用域 · 不可变审计",
+      pillClass: "pill-ok",
+      tables: ["audit_events"],
+      summary: "跨 5 大系统的只追加黑匣子：自动脱敏记录变更前后 Diff 快照，并异步汇聚 4 端访问与拦截日志。",
+      aggregates: [
+        {
+          name: "AuditRecord（只追加不可变聚合）",
+          table: "audit_events (按月 Range 分区)",
+          vos: "SourceService · ActorRef · ResourceRef · AuditOutcome · RedactedStateDiff(before/after)",
+          invariants: [
+            "领域模型不暴露任何 update/delete 方法，DB 应用账号物理回收 UPDATE/DELETE",
+            "落库前经 SensitiveFieldRedactor 递归擦除密码/私钥/VK 等敏感键"
+          ],
+          events: ["(终端不可变落盘 · 供 DiffViewer 与合规导出)"]
+        }
+      ]
+    }
+  ];
+
+  let curBcId = "authorization";
+  const dddTabsEl = document.getElementById("ddd-bc-tabs");
+  const dddDetailEl = document.getElementById("ddd-bc-detail");
+
+  function renderDddBc() {
+    dddTabsEl.innerHTML = DDD_BCS.map((bc) => `
+      <button class="btn ${bc.id === curBcId ? "btn-primary" : ""}" data-bc="${bc.id}" type="button">${bc.label}</button>
+    `).join("");
+    dddTabsEl.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => {
+        curBcId = b.dataset.bc;
+        renderDddBc();
+      });
+    });
+
+    const bc = DDD_BCS.find((x) => x.id === curBcId);
+    dddDetailEl.innerHTML = `
+      <div class="card" style="margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+          <div style="font-size:15.5px;font-weight:700;">${bc.label}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="pill ${bc.pillClass}">${bc.badge}</span>
+            <span class="pill mono">独占表: ${bc.tables.join(", ")}</span>
+          </div>
+        </div>
+        <div style="font-size:13.5px;color:var(--ah-text-secondary);">${bc.summary}</div>
+      </div>
+      <div class="grid-2">
+        ${bc.aggregates.map((ag) => `
+          <div class="svc-card">
+            <div class="svc-head">
+              <span class="svc-title">${ag.name}</span>
+              <span class="pill mono" style="font-size:10.5px;">${ag.table}</span>
+            </div>
+            <div style="font-size:12px;color:var(--ah-text-muted);margin-bottom:8px;">
+              <strong>值对象 / 结构：</strong><code class="mono">${ag.vos}</code>
+            </div>
+            <div style="font-size:12px;font-weight:600;margin-bottom:4px;">必须死守的业务铁律（Invariants）：</div>
+            <ul class="perm-ul" style="margin-bottom:8px;">
+              ${ag.invariants.map((inv) => `<li class="perm-li"><span class="dot-ok">✓</span><span>${inv}</span></li>`).join("")}
+            </ul>
+            <div style="font-size:11.5px;color:var(--ah-accent-fg);">
+              <strong>领域事件：</strong><span class="mono">${ag.events.join(" · ")}</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
+  renderDddBc();
+})();
+</script>
+</body>
+</html>

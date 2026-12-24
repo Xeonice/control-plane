@@ -1,0 +1,51 @@
+replicaCount:
+  server: 2
+  worker: 2
+
+image:
+  repository: registry.internal/control-plane
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+envLabel: PROD
+
+service:
+  type: ClusterIP
+  port: 8400
+
+ingress:
+  enabled: true
+  className: nginx
+  host: cp.example.internal
+  tlsSecretName: cp-tls
+
+secrets:
+  existingSecret: ""
+  databaseUrl: "postgres://cp:CHANGE_ME@postgres:5432/control_plane"
+  redisUrl: "redis://:CHANGE_ME@redis:6379/0"
+  masterKek: "CHANGE_ME_64_HEX"
+  internalServiceKey: "CHANGE_ME_SVC_KEY"
+  bifrostAdminUrl: "http://bifrost-admin.gateway.svc.cluster.local:15000"
+  bifrostAdminUser: "admin"
+  bifrostAdminPassword: "CHANGE_ME"
+  bifrostBridgeSecret: "CHANGE_ME"
+
+downstream:
+  filebaseUrl: "http://filebase.apps.svc.cluster.local:8080"
+  agentPlatformUrl: "http://agent-platform.apps.svc.cluster.local:8080"
+  mem0Url: "http://mem0.apps.svc.cluster.local:8080"
+
+networkPolicy:
+  enabled: true
+  allowedNamespaces:
+    - apps
+    - gateway
+    - ingress-nginx
+
+resources:
+  server:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 1000m, memory: 512Mi }
+  worker:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }

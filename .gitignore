@@ -1,0 +1,10 @@
+/target
+/web/node_modules
+/web/dist/*
+!/web/dist/.gitkeep
+*.tsbuildinfo
+.env
+.env.local
+*.dump
+*.tar.gz
+.DS_Store

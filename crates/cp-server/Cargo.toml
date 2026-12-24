@@ -1,0 +1,47 @@
+[package]
+name = "cp-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cp-server"
+path = "src/main.rs"
+
+[[bin]]
+name = "cp-ctl"
+path = "src/bin/cp_ctl.rs"
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+clap.workspace = true
+cp-app = { path = "../cp-app" }
+cp-connectors = { path = "../cp-connectors" }
+cp-crypto = { path = "../cp-crypto" }
+cp-domain = { path = "../cp-domain" }
+cp-infra-pg = { path = "../cp-infra-pg" }
+cp-worker = { path = "../cp-worker" }
+http.workspace = true
+mime_guess.workspace = true
+reqwest.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+cp-auth-sdk = { path = "../cp-auth-sdk" }
+tower.workspace = true

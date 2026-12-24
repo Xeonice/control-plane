@@ -1,0 +1,26 @@
+[package]
+name = "cp-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cp-worker"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+cp-app = { path = "../cp-app" }
+cp-connectors = { path = "../cp-connectors" }
+cp-crypto = { path = "../cp-crypto" }
+cp-domain = { path = "../cp-domain" }
+cp-infra-pg = { path = "../cp-infra-pg" }
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
