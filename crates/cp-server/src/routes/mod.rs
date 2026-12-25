@@ -99,6 +99,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/iam/bifrost/reconcile", post(iam::trigger_bifrost_reconcile))
         .route("/api/v1/iam/outbox", get(iam::list_outbox))
         .route("/api/v1/iam/signing-keys/rotate", post(tokens::rotate_signing_key))
+        .route(
+            "/api/v1/iam/signing-keys/{kid}/retire",
+            post(tokens::retire_signing_key),
+        )
+        .route("/api/v1/iam/projects/sync-all", post(iam::sync_all_projects))
         // Tokens & Self-Service Bifrost VK + per_user_oauth MCP
         .route("/api/v1/tokens/filebase", post(tokens::mint_filebase))
         .route("/api/v1/tokens/memory", post(tokens::mint_memory))

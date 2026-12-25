@@ -155,27 +155,34 @@ Content-Type: application/json
 - **DLP 双重保险**：就算张三角色里有 `filebase.artifact:download`，只要项目默认策略或个人策略里设了 `dlp.allow_download = false`，控制面在签票时**自动同时把 `"download"` 从 `caps` 里剔除**，并且显式下发 `"dlp.allow_download": false`，两重锁死绝不漏下载。
 
 ### 2.2 控制面 → `filebase` 内网 Trusted 管理调用
-当管理员在控制面里**新建/归档项目**或**修改项目默认 DLP**时，控制面后台 Worker 以模式 A（Trusted 头）调用 `filebase-server`：
+当管理员在控制面里**新建/更新/归档项目**或**修改项目默认 DLP**时，控制面后台 Worker 以模式 A（Trusted 头）调用 `filebase-server`（幂等 upsert；`archived: true` 表示归档）：
 ```http
-POST {FILEBASE_INTERNAL_URL}/internal/projects
+POST {FILEBASE_URL}/api/v1/projects
 X-Service-Key: <filebase_service_key>
 X-Tenant-Id: t_acme
 X-Actor-Id: u_limin
+X-Actor-Type: system
 Content-Type: application/json
 
 {
   "id": "proj_payments",
   "name": "支付重构项目",
-  "sync_to_openviking_default": true,
-  "dlp_defaults": { "allow_download": false, "allow_print": false, "allow_copy": false, "watermark": true }
+  "description": "Core payments workspace",
+  "dlp_defaults": {
+    "allow_download": false,
+    "allow_print": false,
+    "allow_copy": false,
+    "watermark_template": "{{display_name}} | {{date}}"
+  },
+  "archived": false
 }
 ```
-> 这样 `filebase` 的 `projects.id` 与控制面的 `projects.id` **100% 是同一个 UUID**，零映射漂移！
+> 这样 `filebase` 的 `projects.id` 与控制面的 `projects.id` **100% 是同一个 UUID**，零映射漂移！（项目未配置默认策略时 `dlp_defaults` 为 `{}`；`sync_to_openviking_default` 由 `filebase` 侧自行保留缺省值。）
 
 ### 2.3 秒级撤权与审计汇聚
-- **秒级撤权**：当张三被移出「支付项目」、被加 `deny` 规则、或被冻结账号时，控制面 Outbox Worker 在 < 500ms 内调用 `filebase` 既定的吊销接口：
+- **秒级撤权**：当张三被移出「支付项目」、被加 `deny` 规则、被冻结账号或关联策略模板更新时，控制面 Outbox Worker 在 < 500ms 内调用 `filebase` 既定的吊销接口：
   ```http
-  POST {FILEBASE_INTERNAL_URL}/internal/tokens/revoke
+  POST {FILEBASE_URL}/internal/tokens/revoke
   X-Service-Key: <filebase_service_key>
   { "tenant_id": "t_acme", "actor_id": "u_zhangsan", "project_id": "proj_payments", "revoke_before": 1766373000 }
   ```

@@ -2,13 +2,14 @@ use chrono::Utc;
 use clap::{Parser, Subcommand};
 use cp_app::{AppConfig, ControlPlaneApp, RequestContext};
 use cp_connectors::{
-    BifrostConnectorConfig, HttpBifrostGateway, HttpExternalIdpClient, NoopAgentPlatformClient,
-    NoopBifrostGateway, NoopFilebaseClient, NoopMemoryEngineClient,
+    BifrostConnectorConfig, DownstreamClientConfig, HttpBifrostGateway, HttpExternalIdpClient,
+    HttpFilebaseClient, NoopAgentPlatformClient, NoopBifrostGateway, NoopFilebaseClient,
+    NoopMemoryEngineClient,
 };
 use cp_crypto::password::PasswordHasher;
 use cp_crypto::vault::MasterKeyVault;
 use cp_domain::governance_sync::{BifrostBinding, BifrostEntityKind, SyncStatus};
-use cp_domain::ports::{BifrostGatewayPort, ControlPlaneStore};
+use cp_domain::ports::{BifrostGatewayPort, ControlPlaneStore, FilebaseEnginePort};
 use cp_infra_pg::{InMemoryRevocationCache, PgStore};
 use cp_worker::WorkerRunner;
 use std::env;
@@ -34,6 +35,15 @@ enum Commands {
     },
     /// Rotate the active Ed25519 JWKS signing key (retains previous key for 24h verification)
     RotateSigningKey,
+    /// Immediately retire a verify_only Ed25519 signing key by kid (emergency revocation)
+    RetireSigningKey {
+        /// Key ID (`kid`) to remove from JWKS immediately
+        kid: String,
+        #[arg(long, default_value = "manual_emergency_retire")]
+        reason: String,
+    },
+    /// Backfill-sync all existing projects to Filebase and Bifrost Teams (idempotent)
+    SyncProjects,
     /// Run immediate anti-drift reconciliation against Bifrost
     Reconcile,
     /// Emergency password reset & lockout clear for a break-glass administrator
@@ -76,7 +86,9 @@ async fn connect_pg_app() -> Result<Arc<ControlPlaneApp>, Box<dyn std::error::Er
                 admin_base_url: url,
                 basic_user: env::var("BIFROST_ADMIN_USER").ok(),
                 basic_password: env::var("BIFROST_ADMIN_PASSWORD").ok(),
-                bridge_secret: env::var("BIFROST_BRIDGE_SECRET").ok(),
+                bridge_secret: env::var("CP_BIFROST_BRIDGE_SECRET")
+                    .or_else(|_| env::var("BIFROST_BRIDGE_SECRET"))
+                    .ok(),
                 health_url: env::var("BIFROST_HEALTH_URL").ok(),
             },
         )),
@@ -177,6 +189,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ctx = RequestContext::system("cp-ctl-rotate-key");
             let key = app.rotate_signing_key(&ctx).await?;
             println!("Rotated active Ed25519 signing key -> kid={}", key.kid);
+        }
+        Commands::RetireSigningKey { kid, reason } => {
+            let app = connect_pg_app().await?;
+            let ctx = RequestContext::system("cp-ctl-retire-key");
+            let key = app.retire_signing_key(&kid, &reason, &ctx).await?;
+            println!(
+                "Retired Ed25519 signing key kid={} (status={})",
+                key.kid,
+                key.status.as_str()
+            );
+        }
+        Commands::SyncProjects => {
+            let app = connect_pg_app().await?;
+            let default_key = env::var("CP_SERVICE_KEY")
+                .or_else(|_| env::var("INTERNAL_SERVICE_KEY"))
+                .unwrap_or_else(|_| "dev-service-key".into());
+            let mut filebase_key = default_key;
+            if let Ok(raw) = env::var("CP_SERVICE_KEYS") {
+                for pair in raw.split(',') {
+                    let mut kv = pair.trim().splitn(2, ':');
+                    if let (Some(svc), Some(k)) = (kv.next(), kv.next()) {
+                        if svc.trim() == "filebase" && !k.trim().is_empty() {
+                            filebase_key = k.trim().to_string();
+                        }
+                    }
+                }
+            }
+            let filebase: Arc<dyn FilebaseEnginePort> = match env::var("FILEBASE_URL") {
+                Ok(url) if !url.trim().is_empty() => Arc::new(HttpFilebaseClient::new(
+                    DownstreamClientConfig {
+                        base_url: url,
+                        service_key: filebase_key,
+                    },
+                )),
+                _ => Arc::new(NoopFilebaseClient),
+            };
+            let runner = WorkerRunner::new(
+                app,
+                filebase,
+                Arc::new(NoopAgentPlatformClient),
+                Arc::new(NoopMemoryEngineClient),
+            );
+            let summary = runner.sync_all_projects().await?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
         }
         Commands::Reconcile => {
             let app = connect_pg_app().await?;

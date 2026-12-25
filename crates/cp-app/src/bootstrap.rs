@@ -229,6 +229,11 @@ impl ControlPlaneApp {
             self.store.create_tenant(&tenant).await?;
             default_tenant_id = Some(tenant.id);
             report.created_default_tenant_id = Some(tenant.id);
+            self.enqueue_event(&cp_domain::events::DomainEvent::TenantCreated {
+                tenant_id: tenant.id,
+                slug: tenant.slug.clone(),
+            })
+            .await?;
 
             let project = Project::new(
                 tenant.id,
@@ -241,6 +246,12 @@ impl ControlPlaneApp {
             )?;
             self.store.create_project(&project).await?;
             report.created_default_project_id = Some(project.id);
+            self.enqueue_event(&cp_domain::events::DomainEvent::ProjectCreated {
+                tenant_id: tenant.id,
+                project_id: project.id,
+                name: project.name.clone(),
+            })
+            .await?;
         }
 
         // 5. Initial platform_super_admin

@@ -601,6 +601,10 @@ impl ControlPlaneStore for InMemoryStore {
         Ok(())
     }
 
+    async fn get_signing_key(&self, kid: &str) -> DomainResult<Option<SigningKey>> {
+        Ok(self.state.read().unwrap().signing_keys.get(kid).cloned())
+    }
+
     async fn get_active_signing_key(&self) -> DomainResult<Option<SigningKey>> {
         Ok(self
             .state
@@ -613,17 +617,38 @@ impl ControlPlaneStore for InMemoryStore {
     }
 
     async fn list_verifiable_signing_keys(&self) -> DomainResult<Vec<SigningKey>> {
+        let now = Utc::now();
         let mut keys: Vec<_> = self
             .state
             .read()
             .unwrap()
             .signing_keys
             .values()
-            .filter(|k| matches!(k.status, SigningKeyStatus::Active | SigningKeyStatus::VerifyOnly))
+            .filter(|k| match k.status {
+                SigningKeyStatus::Active => true,
+                SigningKeyStatus::VerifyOnly => {
+                    k.retire_after.map(|t| t > now).unwrap_or(true)
+                }
+                SigningKeyStatus::Retired => false,
+            })
             .cloned()
             .collect();
         keys.sort_by(|a, b| b.activated_at.cmp(&a.activated_at));
         Ok(keys)
+    }
+
+    async fn retire_expired_signing_keys(&self, now: DateTime<Utc>) -> DomainResult<u64> {
+        let mut s = self.state.write().unwrap();
+        let mut retired = 0u64;
+        for key in s.signing_keys.values_mut() {
+            if key.status == SigningKeyStatus::VerifyOnly
+                && key.retire_after.map(|t| t <= now).unwrap_or(false)
+            {
+                key.status = SigningKeyStatus::Retired;
+                retired += 1;
+            }
+        }
+        Ok(retired)
     }
 
     async fn upsert_bifrost_binding(&self, b: &BifrostBinding) -> DomainResult<()> {

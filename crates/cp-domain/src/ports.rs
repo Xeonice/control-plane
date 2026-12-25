@@ -92,8 +92,10 @@ pub trait ControlPlaneStore: Send + Sync {
 
     // --- BC-4: token_issuance ---
     async fn save_signing_key(&self, key: &SigningKey) -> DomainResult<()>;
+    async fn get_signing_key(&self, kid: &str) -> DomainResult<Option<SigningKey>>;
     async fn get_active_signing_key(&self) -> DomainResult<Option<SigningKey>>;
     async fn list_verifiable_signing_keys(&self) -> DomainResult<Vec<SigningKey>>;
+    async fn retire_expired_signing_keys(&self, now: DateTime<Utc>) -> DomainResult<u64>;
 
     // --- BC-5: governance_sync ---
     async fn upsert_bifrost_binding(&self, b: &BifrostBinding) -> DomainResult<()>;

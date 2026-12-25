@@ -172,6 +172,7 @@ async fn start_mock_audience_service(
 struct MockBifrostState {
     expected_bridge_secret: String,
     vks: RwLock<HashMap<String, Value>>,
+    vk_updates: RwLock<usize>,
     customers: RwLock<Vec<Value>>,
     teams: RwLock<Vec<Value>>,
     logs: RwLock<Vec<Value>>,
@@ -181,6 +182,7 @@ async fn start_mock_bifrost(bridge_secret: &str) -> (String, Arc<MockBifrostStat
     let state = Arc::new(MockBifrostState {
         expected_bridge_secret: bridge_secret.to_string(),
         vks: RwLock::new(HashMap::new()),
+        vk_updates: RwLock::new(0),
         customers: RwLock::new(vec![]),
         teams: RwLock::new(vec![]),
         logs: RwLock::new(vec![]),
@@ -229,6 +231,7 @@ async fn start_mock_bifrost(bridge_secret: &str) -> (String, Arc<MockBifrostStat
         .route(
             "/api/governance/virtual-keys/{id}",
             put(|State(s): State<Arc<MockBifrostState>>, Path(id): Path<String>, Json(body): Json<Value>| async move {
+                *s.vk_updates.write().await += 1;
                 let mut map = s.vks.write().await;
                 if let Some(existing) = map.get_mut(&id) {
                     if let Some(active) = body.get("is_active").and_then(|v| v.as_bool()) {
@@ -236,6 +239,9 @@ async fn start_mock_bifrost(bridge_secret: &str) -> (String, Arc<MockBifrostStat
                     }
                     if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
                         existing["name"] = Value::String(name.to_string());
+                    }
+                    if let Some(pc) = body.get("provider_configs") {
+                        existing["provider_configs"] = pc.clone();
                     }
                 }
                 Json(serde_json::json!({ "ok": true }))
@@ -467,12 +473,29 @@ async fn full_six_act_zhangsan_day_e2e_across_all_four_downstreams() {
         .unwrap();
     let beta_id = proj_beta["id"].as_str().unwrap().to_string();
 
-    // Drain outbox -> Filebase MUST receive both projects, Bifrost MUST create Customer + Teams!
+    // Drain outbox -> Filebase MUST receive default-workspace + alpha + beta, Bifrost MUST create Customers + 3 Teams!
     worker.drain_outbox(20).await;
+    let default_proj_id = boot.created_default_project_id.unwrap().to_string();
+    assert!(mock_filebase.synced_projects.read().await.contains(&default_proj_id));
     assert!(mock_filebase.synced_projects.read().await.contains(&alpha_id));
     assert!(mock_filebase.synced_projects.read().await.contains(&beta_id));
     assert!(!mock_bifrost.customers.read().await.is_empty());
-    assert_eq!(mock_bifrost.teams.read().await.len(), 2);
+    assert_eq!(mock_bifrost.teams.read().await.len(), 3);
+
+    // Verify manual backfill endpoint `POST /api/v1/iam/projects/sync-all`
+    let sync_all: Value = http
+        .post(format!("{cp_base}/api/v1/iam/projects/sync-all"))
+        .bearer_auth(&admin_jwt)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sync_all["total_projects"], 3);
+    assert_eq!(sync_all["synced_projects"], 3);
 
     // ========================================================================
     // ACT 2: Create Zhangsan + Grant project_owner + Explicit Deny Download
@@ -1099,4 +1122,178 @@ async fn full_six_act_zhangsan_day_e2e_across_all_four_downstreams() {
     assert!(actions.contains(&"bifrost.drift_remediated"));
     assert!(actions.contains(&"security.token_reuse_detected"));
     assert!(actions.contains(&"token.sandbox_bundle_minted"));
+
+    // ========================================================================
+    // ACT 7: PolicyProfileUpdated Full Cascade (DLP sync + VK hash recompile + Token revocation)
+    //        & Emergency SigningKey Rotate + Retire by kid
+    // ========================================================================
+    let policy_created: Value = http
+        .post(format!("{cp_base}/api/v1/iam/policy-profiles"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({
+            "tenant_id": tenant_id,
+            "name": "Acme Strict Policy",
+            "description": "Initially allows download and gpt-4o",
+            "spec": {
+                "bifrost": {
+                    "allowed_providers": [{ "provider": "openai", "weight": 1.0, "allowed_models": ["gpt-4o"], "blacklisted_models": [], "key_ids": ["*"] }],
+                    "mcp_acl": []
+                },
+                "filebase_dlp": { "allow_download": true, "allow_print": false, "allow_copy": false, "watermark_template": "{{display_name}}" },
+                "agent_limits": { "max_concurrent_sandboxes": 2, "allowed_scheduling_policies": ["reuse_workspace"] }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pol_id = policy_created["id"].as_str().unwrap().to_string();
+
+    // Attach policy to project-beta and add a fresh active user `lisi` on project-beta
+    http.patch(format!("{cp_base}/api/v1/iam/projects/{beta_id}"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({ "default_policy_id": pol_id }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let lisi: Value = http
+        .post(format!("{cp_base}/api/v1/iam/principals"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({
+            "kind": "human",
+            "username": "lisi",
+            "email": "lisi@acme.com",
+            "display_name": "李四",
+            "primary_tenant_id": tenant_id,
+            "initial_password": "LisiPassword123!",
+            "must_change_password": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let lisi_id = lisi["id"].as_str().unwrap().to_string();
+    http.post(format!("{cp_base}/api/v1/iam/role-bindings"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({
+            "principal_id": lisi_id,
+            "role_id": owner_role_id,
+            "scope": { "scope_type": "project", "tenant_id": tenant_id, "project_id": beta_id },
+            "effect": "allow"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    worker.drain_outbox(20).await;
+
+    let lisi_login: Value = http
+        .post(format!("{cp_base}/api/v1/auth/login"))
+        .json(&serde_json::json!({ "username": "lisi", "password": "LisiPassword123!" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let lisi_jwt = lisi_login["access_token"].as_str().unwrap().to_string();
+    let lisi_fb_mint: Value = http
+        .post(format!("{cp_base}/api/v1/tokens/filebase"))
+        .bearer_auth(&lisi_jwt)
+        .json(&serde_json::json!({ "tenant_id": tenant_id, "project_ids": [beta_id] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let lisi_fb_tok = lisi_fb_mint["token"].as_str().unwrap().to_string();
+    assert_eq!(
+        http.get(format!("{filebase_url}/api/v1/download"))
+            .bearer_auth(&lisi_fb_tok)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    let synced_before = mock_filebase.synced_projects.read().await.len();
+    let vk_updates_before = *mock_bifrost.vk_updates.read().await;
+
+    // Tighten policy: disable download + restrict model list to gpt-4o-mini!
+    http.patch(format!("{cp_base}/api/v1/iam/policy-profiles/{pol_id}"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({
+            "spec": {
+                "bifrost": {
+                    "allowed_providers": [{ "provider": "openai", "weight": 1.0, "allowed_models": ["gpt-4o-mini"], "blacklisted_models": [], "key_ids": ["*"] }],
+                    "mcp_acl": []
+                },
+                "filebase_dlp": { "allow_download": false, "allow_print": false, "allow_copy": false, "watermark_template": "{{display_name}} | STRICT" },
+                "agent_limits": { "max_concurrent_sandboxes": 1, "allowed_scheduling_policies": ["reuse_workspace"] }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    worker.drain_outbox(20).await;
+
+    // 1. Project dlp_defaults re-synced to Filebase!
+    assert!(mock_filebase.synced_projects.read().await.len() > synced_before);
+    // 2. Bifrost VK recompiled & updated with fresh policy hash!
+    assert!(*mock_bifrost.vk_updates.read().await > vk_updates_before);
+    // 3. Lisi's old Filebase token (issued under old allow_download=true policy) is immediately 401!
+    assert_eq!(
+        http.get(format!("{filebase_url}/api/v1/download"))
+            .bearer_auth(&lisi_fb_tok)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Emergency Signing Key Rotate + Retire by kid removes old kid from JWKS immediately
+    let old_kid = jwks_resp["keys"][0]["kid"].as_str().unwrap().to_string();
+    let rot_key: Value = http
+        .post(format!("{cp_base}/api/v1/iam/signing-keys/rotate"))
+        .bearer_auth(&admin_jwt)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let new_kid = rot_key["kid"].as_str().unwrap().to_string();
+    assert_ne!(old_kid, new_kid);
+
+    let jwks_two: Value = http.get(&jwks_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(jwks_two["keys"].as_array().unwrap().len(), 2);
+
+    http.post(format!("{cp_base}/api/v1/iam/signing-keys/{old_kid}/retire"))
+        .bearer_auth(&admin_jwt)
+        .json(&serde_json::json!({ "reason": "e2e_compromise_drill" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let jwks_one: Value = http.get(&jwks_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(jwks_one["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(jwks_one["keys"][0]["kid"], new_kid);
 }

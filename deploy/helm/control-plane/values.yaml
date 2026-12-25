@@ -25,6 +25,7 @@ secrets:
   redisUrl: "redis://:CHANGE_ME@redis:6379/0"
   masterKek: "CHANGE_ME_64_HEX"
   internalServiceKey: "CHANGE_ME_SVC_KEY"
+  serviceKeys: ""
   bifrostAdminUrl: "http://bifrost-admin.gateway.svc.cluster.local:15000"
   bifrostAdminUser: "admin"
   bifrostAdminPassword: "CHANGE_ME"

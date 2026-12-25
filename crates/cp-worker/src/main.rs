@@ -50,7 +50,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 admin_base_url: url,
                 basic_user: env::var("BIFROST_ADMIN_USER").ok(),
                 basic_password: env::var("BIFROST_ADMIN_PASSWORD").ok(),
-                bridge_secret: env::var("BIFROST_BRIDGE_SECRET").ok(),
+                bridge_secret: env::var("CP_BIFROST_BRIDGE_SECRET")
+                    .or_else(|_| env::var("BIFROST_BRIDGE_SECRET"))
+                    .ok(),
                 health_url: env::var("BIFROST_HEALTH_URL").ok(),
             },
         )),

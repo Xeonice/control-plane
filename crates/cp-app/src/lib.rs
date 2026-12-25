@@ -927,4 +927,60 @@ mod tests {
             "expected 401 Unauthorized after disable, got {egress_err:?}"
         );
     }
+
+    #[tokio::test]
+    async fn signing_key_rotation_emergency_retire_expiry_sweep_and_bootstrap_outbox() {
+        let app = build_test_app();
+        let boot = app.bootstrap_if_empty().await.unwrap();
+        let admin_id = boot.admin_principal_id.unwrap();
+        let ctx = RequestContext::human(admin_id, "req-key-lifecycle");
+
+        // 1. Bootstrap MUST enqueue tenant.created + project.created for default workspace
+        let outbox = app.store.list_outbox_events(20).await.unwrap();
+        assert!(outbox.iter().any(|m| m.event_type == "tenant.created"));
+        assert!(outbox.iter().any(|m| m.event_type == "project.created"));
+
+        // 2. Retiring the active signing key directly MUST fail (rotate first invariant)
+        let active1 = app.store.get_active_signing_key().await.unwrap().unwrap();
+        let err = app
+            .retire_signing_key(&active1.kid, "oops", &ctx)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::InvariantViolation(_)));
+
+        // 3. Rotate -> 2 keys in JWKS; emergency retire old kid -> immediately drops from JWKS!
+        let active2 = app.rotate_signing_key(&ctx).await.unwrap();
+        assert_ne!(active1.kid, active2.kid);
+        assert_eq!(app.jwks_document().await.unwrap().keys.len(), 2);
+
+        let retired = app
+            .retire_signing_key(&active1.kid, "key_compromised", &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            retired.status,
+            cp_domain::token_issuance::SigningKeyStatus::Retired
+        );
+        let jwks_after = app.jwks_document().await.unwrap();
+        assert_eq!(jwks_after.keys.len(), 1);
+        assert_eq!(jwks_after.keys[0].kid, active2.kid);
+
+        // 4. Expired verify_only key (retire_after <= now) is excluded immediately & swept to Retired
+        let active3 = app.rotate_signing_key(&ctx).await.unwrap();
+        let mut old2 = app.store.get_signing_key(&active2.kid).await.unwrap().unwrap();
+        old2.retire_after = Some(Utc::now() - chrono::Duration::seconds(5));
+        app.store.save_signing_key(&old2).await.unwrap();
+
+        let jwks_filtered = app.jwks_document().await.unwrap();
+        assert_eq!(jwks_filtered.keys.len(), 1);
+        assert_eq!(jwks_filtered.keys[0].kid, active3.kid);
+
+        let swept = app.retire_expired_signing_keys().await.unwrap();
+        assert_eq!(swept, 1);
+        let old2_after = app.store.get_signing_key(&active2.kid).await.unwrap().unwrap();
+        assert_eq!(
+            old2_after.status,
+            cp_domain::token_issuance::SigningKeyStatus::Retired
+        );
+    }
 }

@@ -114,6 +114,51 @@ impl ControlPlaneApp {
         Ok(next)
     }
 
+    /// Immediately retires a `verify_only` (or already retired) signing key by `kid`, removing it
+    /// from `/.well-known/jwks.json` and rejecting any token signed with it on next JWKS refresh.
+    /// Active signing keys must be rotated first so the cluster is never left without a signer.
+    pub async fn retire_signing_key(
+        &self,
+        kid: &str,
+        reason: &str,
+        ctx: &RequestContext,
+    ) -> DomainResult<SigningKey> {
+        let mut key = self
+            .store
+            .get_signing_key(kid)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("signing key '{kid}' not found")))?;
+        if key.status == SigningKeyStatus::Active {
+            return Err(DomainError::InvariantViolation(
+                "cannot retire the currently active signing key; call rotate first".into(),
+            ));
+        }
+        let now = Utc::now();
+        let before_status = key.status.as_str().to_string();
+        key.status = SigningKeyStatus::Retired;
+        key.retire_after = Some(now);
+        self.store.save_signing_key(&key).await?;
+
+        self.record_audit(
+            ctx,
+            None,
+            None,
+            "system.signing_key.retired",
+            "signing_key",
+            kid.to_string(),
+            AuditOutcome::Success,
+            Some(serde_json::json!({ "kid": kid, "status": before_status })),
+            Some(serde_json::json!({ "kid": kid, "status": "retired" })),
+            serde_json::json!({ "reason": reason }),
+        )
+        .await;
+        Ok(key)
+    }
+
+    pub async fn retire_expired_signing_keys(&self) -> DomainResult<u64> {
+        self.store.retire_expired_signing_keys(Utc::now()).await
+    }
+
     pub async fn mint_access_jwt(
         &self,
         principal: &Principal,

@@ -448,6 +448,17 @@ pub async fn trigger_bifrost_reconcile(
     Ok(Json(serde_json::to_value(summary).unwrap_or_default()))
 }
 
+pub async fn sync_all_projects(
+    State(state): State<Arc<AppState>>,
+    actor: AuthActor,
+) -> ApiResult<Json<Value>> {
+    actor
+        .require_perm(&state, actor.tenant_id, None, "cp.project:manage")
+        .await?;
+    let summary = state.worker.sync_all_projects().await?;
+    Ok(Json(serde_json::to_value(summary).unwrap_or_default()))
+}
+
 pub async fn list_outbox(
     State(state): State<Arc<AppState>>,
     actor: AuthActor,

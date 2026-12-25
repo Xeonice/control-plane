@@ -1104,6 +1104,15 @@ impl ControlPlaneStore for PgStore {
         Ok(())
     }
 
+    async fn get_signing_key(&self, kid: &str) -> DomainResult<Option<SigningKey>> {
+        let row = sqlx::query("SELECT * FROM signing_keys WHERE kid = $1")
+            .bind(kid)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_pg_err)?;
+        row.as_ref().map(row_to_signing_key).transpose()
+    }
+
     async fn get_active_signing_key(&self) -> DomainResult<Option<SigningKey>> {
         let row = sqlx::query("SELECT * FROM signing_keys WHERE status = 'active' LIMIT 1")
             .fetch_optional(&self.pool)
@@ -1114,12 +1123,28 @@ impl ControlPlaneStore for PgStore {
 
     async fn list_verifiable_signing_keys(&self) -> DomainResult<Vec<SigningKey>> {
         let rows = sqlx::query(
-            "SELECT * FROM signing_keys WHERE status IN ('active', 'verify_only') ORDER BY activated_at DESC",
+            "SELECT * FROM signing_keys
+             WHERE status = 'active'
+                OR (status = 'verify_only' AND (retire_after IS NULL OR retire_after > NOW()))
+             ORDER BY activated_at DESC",
         )
         .fetch_all(&self.pool)
         .await
         .map_err(map_pg_err)?;
         rows.iter().map(row_to_signing_key).collect()
+    }
+
+    async fn retire_expired_signing_keys(&self, now: DateTime<Utc>) -> DomainResult<u64> {
+        let res = sqlx::query(
+            "UPDATE signing_keys
+             SET status = 'retired'
+             WHERE status = 'verify_only' AND retire_after IS NOT NULL AND retire_after <= $1",
+        )
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(map_pg_err)?;
+        Ok(res.rows_affected())
     }
 
     async fn upsert_bifrost_binding(&self, b: &BifrostBinding) -> DomainResult<()> {

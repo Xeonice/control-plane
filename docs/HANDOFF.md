@@ -193,11 +193,10 @@
 > **说明**：`actor_id` 与 `sub` 同值（兼容 filebase 既定文档字段名）；当 DLP 禁止下载时，控制面保证同时将 `"download"` 从 `caps` 移除且置 `dlp.allow_download = false`，`filebase` 两侧均须硬校验。
 
 #### B.2 本仓库精确实现 Checklist
-- [ ] **验签组件**（`crates/filebase-core`）：直接引入 `cp-auth-sdk` 拉取 `CP_JWKS_URL`（Ed25519 公钥），不再手工维护对称验签密钥。
-- [ ] **新增内网项目同步口**（仅模式 A `X-Service-Key` 内网可调）：
-  - `POST /internal/projects`：接收 `{ id, name, description, sync_to_openviking_default, dlp_defaults }`，以控制面传入的 `id` 作为 `projects.id` 幂等落库（同 UUID 对齐）。
-  - `PATCH /internal/projects/{id}`：同步项目改名、归档（`archived_at`）或更新默认 `dlp_defaults`。
-- [ ] **兑现撤权端点**：实现 `POST /internal/tokens/revoke`，按第一部分 1.4 规范支持 `jti` / `actor_id` / `actor_id + project_id` 写入本地 Redis，并写 Outbox 触发清理 OpenViking 越权索引。
+- [ ] **验签组件**（`crates/filebase-core`）：支持 Ed25519 JWKS 公钥验签（可引入 `cp-auth-sdk` 或原生等价实现并接入 Consensus C 共享 Redis 撤权），不再手工维护对称验签密钥。
+- [ ] **内网项目同步口**（仅模式 A `X-Service-Key` 内网可调）：
+  - `POST /api/v1/projects`（控制面当前固定调用路径；`filebase` 可同时提供 `POST /internal/projects` / `PATCH /internal/projects/{id}` 别名）：接收 `{ id, name, description, dlp_defaults, archived }`，以控制面传入的 `id` 作为 `projects.id` 幂等落库（同 UUID 对齐；`archived: true` 同步归档；省略 `sync_to_openviking_default` 时保留 `filebase` 既有/缺省值）。
+- [ ] **兑现撤权端点**：实现 `POST /internal/tokens/revoke`，按第一部分 1.4 规范支持 `jti` / `actor_id` / `actor_id + project_id` / `min_authz_epoch` 写入本地 Redis，并写 Outbox 触发清理 OpenViking 越权索引。
 - [ ] **兑现审计回流**：`filebase-worker` 按 `audit_events.forwarded_at IS NULL` 批量上报至 `CP_AUDIT_INGEST_URL`（格式见 1.4）。
 - [ ] **反代安全铁律**：单机 Caddy/Nginx 对外 443 入口强制剥离外部自带的 `X-Service-Key`、`X-Tenant-Id`、`X-Actor-Id` 头。
 - [ ] **严禁改动**：9 张核心 PG 表结构（绝不加用户/角色表）、RustFS S3 直传路径、Collabora WOPI 锁状态机、GPU 串行解析。

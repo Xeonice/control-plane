@@ -131,9 +131,9 @@ flowchart TB
 
 2. **上线前必配的 6 项核心密钥（放 `.env` `chmod 600`，严禁入 Git）**：
    - `CP_MASTER_KEK`：32 字节 Base64 主加密密钥（加密存库 Ed25519 私钥、Bifrost VK、IdP Secret、TOTP 种子；**必须与数据库备份物理分开保管**）。
-   - `CP_BIFROST_ADMIN_USER` / `CP_BIFROST_ADMIN_PASS`：本机 Bifrost 管理账密（仅由 `cp-server`/`cp-worker` 使用）。
+   - `BIFROST_ADMIN_USER` / `BIFROST_ADMIN_PASSWORD`：本机 Bifrost 管理账密（仅由 `cp-server`/`cp-worker` 使用）。
    - `CP_BIFROST_BRIDGE_SECRET`：Caddy `:15000` 与控制面之间的防越权桥接密钥。
-   - `CP_SERVICE_KEY_AGENT` / `CP_SERVICE_KEY_FILEBASE` / `CP_SERVICE_KEY_MEM0`：三个下辖服务**各自独立**的内网互信密钥（一服务一钥匙，单点泄露可独立轮换不牵连其他服务）。
+   - `INTERNAL_SERVICE_KEY`（兜底）与 `CP_SERVICE_KEYS`（推荐按服务隔离，如 `agent-platform:<k1>,filebase:<k2>,mem0:<k3>,egress:<k4>`）：各下辖服务**各自独立**的内网互信密钥（一服务一钥匙，单点泄露可独立轮换不牵连其他服务）。
 
 ### 3.5 云端多机 HA 平滑演进（Kubernetes / 阿里云 ACK）
 - 业务代码**一行不改**：通过 `deploy/helm/control-plane/` 部署：

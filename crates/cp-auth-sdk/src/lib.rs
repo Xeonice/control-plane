@@ -49,6 +49,13 @@ pub struct CpAuthConfig {
     /// Leave `None` only for local dev or unit tests (in-memory fallback).
     pub redis_url: Option<String>,
     pub jwks_cache_ttl: Duration,
+    /// Bounded stale-if-error grace window when the JWKS endpoint is unreachable (default 1h).
+    pub jwks_max_stale: Duration,
+    /// Minimum cooldown between JWKS refreshes triggered by an unknown `kid` (default 10s).
+    pub jwks_unknown_kid_cooldown: Duration,
+    /// When `true` (default), Redis read failures return `503 RevocationUnavailable` (fail-closed)
+    /// instead of silently skipping shared Redis revocation checks.
+    pub redis_fail_closed: bool,
 }
 
 impl Default for CpAuthConfig {
@@ -63,6 +70,9 @@ impl Default for CpAuthConfig {
             trusted_service_key: None,
             redis_url: None,
             jwks_cache_ttl: Duration::from_secs(60),
+            jwks_max_stale: Duration::from_secs(3600),
+            jwks_unknown_kid_cooldown: Duration::from_secs(10),
+            redis_fail_closed: true,
         }
     }
 }
@@ -82,6 +92,8 @@ pub enum CpAuthError {
     },
     #[error("jwks fetch failed: {0}")]
     JwksFetch(String),
+    #[error("revocation backend unavailable: {0}")]
+    RevocationUnavailable(String),
 }
 
 impl IntoResponse for CpAuthError {
@@ -96,6 +108,11 @@ impl IntoResponse for CpAuthError {
                 Some(required_perm.clone()),
             ),
             Self::JwksFetch(_) => (StatusCode::SERVICE_UNAVAILABLE, "jwks_unavailable", None),
+            Self::RevocationUnavailable(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "revocation_unavailable",
+                None,
+            ),
         };
         let body = serde_json::json!({
             "error": {
@@ -201,6 +218,7 @@ pub fn key_cp_authz_epoch(actor_id: &str) -> String {
 pub struct RevocationState {
     #[cfg(feature = "redis-revocation")]
     redis: Option<redis::aio::ConnectionManager>,
+    redis_fail_closed: bool,
     revoked_before: RwLock<HashMap<String, i64>>,
     revoked_jtis: RwLock<HashMap<String, i64>>,
     min_epochs: RwLock<HashMap<String, i64>>,
@@ -217,10 +235,16 @@ impl RevocationState {
         Self {
             #[cfg(feature = "redis-revocation")]
             redis: None,
+            redis_fail_closed: true,
             revoked_before: RwLock::new(HashMap::new()),
             revoked_jtis: RwLock::new(HashMap::new()),
             min_epochs: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub fn with_fail_closed(mut self, fail_closed: bool) -> Self {
+        self.redis_fail_closed = fail_closed;
+        self
     }
 
     #[cfg(feature = "redis-revocation")]
@@ -231,6 +255,7 @@ impl RevocationState {
             .map_err(|e| format!("redis connect failed: {e}"))?;
         Ok(Self {
             redis: Some(conn),
+            redis_fail_closed: true,
             revoked_before: RwLock::new(HashMap::new()),
             revoked_jtis: RwLock::new(HashMap::new()),
             min_epochs: RwLock::new(HashMap::new()),
@@ -371,39 +396,93 @@ impl RevocationState {
         if let Some(conn) = &self.redis {
             let mut c = conn.clone();
             if let Some(j) = jti.filter(|s| !s.is_empty()) {
-                if let Ok(Some(_)) = c.get::<_, Option<String>>(key_jti(j)).await {
-                    return Err(CpAuthError::Revoked(format!("jti {j} revoked in redis")));
+                let k = key_jti(j);
+                match c.get::<_, Option<String>>(&k).await {
+                    Ok(Some(_)) => {
+                        return Err(CpAuthError::Revoked(format!("jti {j} revoked in redis")));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!(key = %k, error = %e, fail_closed = self.redis_fail_closed, "redis revocation lookup failed");
+                        if self.redis_fail_closed {
+                            return Err(CpAuthError::RevocationUnavailable(format!(
+                                "redis get {k} failed: {e}"
+                            )));
+                        }
+                    }
                 }
             }
-            if let Ok(Some(min_ep)) = c.get::<_, Option<i64>>(key_cp_authz_epoch(actor_id)).await {
-                if authz_epoch < min_ep {
-                    return Err(CpAuthError::Revoked(format!(
-                        "actor {actor_id} authz_epoch {authz_epoch} < cp:authz_epoch {min_ep} in redis"
-                    )));
+            {
+                let k = key_cp_authz_epoch(actor_id);
+                match c.get::<_, Option<i64>>(&k).await {
+                    Ok(Some(min_ep)) if authz_epoch < min_ep => {
+                        return Err(CpAuthError::Revoked(format!(
+                            "actor {actor_id} authz_epoch {authz_epoch} < cp:authz_epoch {min_ep} in redis"
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(key = %k, error = %e, fail_closed = self.redis_fail_closed, "redis revocation lookup failed");
+                        if self.redis_fail_closed {
+                            return Err(CpAuthError::RevocationUnavailable(format!(
+                                "redis get {k} failed: {e}"
+                            )));
+                        }
+                    }
                 }
             }
             for t in [tid, "_"] {
-                if let Ok(Some(min_ep)) = c.get::<_, Option<i64>>(key_epoch(t, actor_id)).await {
-                    if authz_epoch < min_ep {
+                let ek = key_epoch(t, actor_id);
+                match c.get::<_, Option<i64>>(&ek).await {
+                    Ok(Some(min_ep)) if authz_epoch < min_ep => {
                         return Err(CpAuthError::Revoked(format!(
                             "actor {actor_id} authz_epoch {authz_epoch} < revoke:epoch {min_ep} in redis"
                         )));
                     }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(key = %ek, error = %e, fail_closed = self.redis_fail_closed, "redis revocation lookup failed");
+                        if self.redis_fail_closed {
+                            return Err(CpAuthError::RevocationUnavailable(format!(
+                                "redis get {ek} failed: {e}"
+                            )));
+                        }
+                    }
                 }
-                if let Ok(Some(cutoff)) = c.get::<_, Option<i64>>(key_actor(t, actor_id)).await {
-                    if iat < cutoff {
+                let ak = key_actor(t, actor_id);
+                match c.get::<_, Option<i64>>(&ak).await {
+                    Ok(Some(cutoff)) if iat < cutoff => {
                         return Err(CpAuthError::Revoked(format!(
                             "actor {actor_id} revoked in redis (< {cutoff})"
                         )));
                     }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(key = %ak, error = %e, fail_closed = self.redis_fail_closed, "redis revocation lookup failed");
+                        if self.redis_fail_closed {
+                            return Err(CpAuthError::RevocationUnavailable(format!(
+                                "redis get {ak} failed: {e}"
+                            )));
+                        }
+                    }
                 }
             }
             if let Some(pid) = project_id.filter(|s| !s.is_empty()) {
-                if let Ok(Some(cutoff)) = c.get::<_, Option<i64>>(key_proj(tid, actor_id, pid)).await {
-                    if iat < cutoff {
+                let pk = key_proj(tid, actor_id, pid);
+                match c.get::<_, Option<i64>>(&pk).await {
+                    Ok(Some(cutoff)) if iat < cutoff => {
                         return Err(CpAuthError::Revoked(format!(
                             "actor {actor_id} revoked on project {pid} in redis"
                         )));
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(key = %pk, error = %e, fail_closed = self.redis_fail_closed, "redis revocation lookup failed");
+                        if self.redis_fail_closed {
+                            return Err(CpAuthError::RevocationUnavailable(format!(
+                                "redis get {pk} failed: {e}"
+                            )));
+                        }
                     }
                 }
             }
@@ -453,18 +532,32 @@ struct JwksWire {
 struct JwksCache {
     keys: Vec<Ed25519PublicJwk>,
     fetched_at: Option<Instant>,
+    last_refresh_attempt: Option<Instant>,
 }
 
 pub struct CpVerifier {
     config: CpAuthConfig,
     http: reqwest::Client,
     jwks_cache: RwLock<JwksCache>,
+    refresh_lock: tokio::sync::Mutex<()>,
     pub revocations: Arc<RevocationState>,
 }
 
 impl CpVerifier {
+    /// Synchronous constructor for tests or static/in-memory setups.
+    /// NOTE: Does NOT connect to Redis even if `config.redis_url` is set; use `CpVerifier::connect(config).await` in production.
     pub fn new(config: CpAuthConfig) -> Self {
+        if config
+            .redis_url
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            tracing::warn!(
+                "CpVerifier::new() ignores config.redis_url (in-memory revocation only); call CpVerifier::connect(config).await to enable shared Redis revocation"
+            );
+        }
         let initial = config.static_jwks.clone();
+        let fail_closed = config.redis_fail_closed;
         Self {
             config,
             http: reqwest::Client::builder()
@@ -474,20 +567,27 @@ impl CpVerifier {
             jwks_cache: RwLock::new(JwksCache {
                 keys: initial,
                 fetched_at: None,
+                last_refresh_attempt: None,
             }),
-            revocations: Arc::new(RevocationState::new()),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            revocations: Arc::new(RevocationState::new().with_fail_closed(fail_closed)),
         }
     }
 
     /// Production constructor: connects to shared Redis when `config.redis_url` is configured.
     pub async fn connect(config: CpAuthConfig) -> Result<Self, String> {
+        let fail_closed = config.redis_fail_closed;
         #[cfg(feature = "redis-revocation")]
         let revocations = match config.redis_url.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(url) => Arc::new(RevocationState::connect_redis(url).await?),
-            None => Arc::new(RevocationState::new()),
+            Some(url) => Arc::new(
+                RevocationState::connect_redis(url)
+                    .await?
+                    .with_fail_closed(fail_closed),
+            ),
+            None => Arc::new(RevocationState::new().with_fail_closed(fail_closed)),
         };
         #[cfg(not(feature = "redis-revocation"))]
-        let revocations = Arc::new(RevocationState::new());
+        let revocations = Arc::new(RevocationState::new().with_fail_closed(fail_closed));
 
         let initial = config.static_jwks.clone();
         Ok(Self {
@@ -499,7 +599,9 @@ impl CpVerifier {
             jwks_cache: RwLock::new(JwksCache {
                 keys: initial,
                 fetched_at: None,
+                last_refresh_attempt: None,
             }),
+            refresh_lock: tokio::sync::Mutex::new(()),
             revocations,
         })
     }
@@ -508,11 +610,17 @@ impl CpVerifier {
         let Some(url) = &self.config.jwks_url else {
             return Ok(self.config.static_jwks.clone());
         };
+        {
+            let mut cache = self.jwks_cache.write().await;
+            cache.last_refresh_attempt = Some(Instant::now());
+        }
         let doc: JwksWire = self
             .http
             .get(url)
             .send()
             .await
+            .map_err(|e| CpAuthError::JwksFetch(e.to_string()))?
+            .error_for_status()
             .map_err(|e| CpAuthError::JwksFetch(e.to_string()))?
             .json()
             .await
@@ -524,26 +632,87 @@ impl CpVerifier {
                 combined.push(k);
             }
         }
+        let now = Instant::now();
         let mut cache = self.jwks_cache.write().await;
         cache.keys = combined.clone();
-        cache.fetched_at = Some(Instant::now());
+        cache.fetched_at = Some(now);
+        cache.last_refresh_attempt = Some(now);
         Ok(combined)
     }
 
     async fn get_jwks_for_kid(&self, kid: &str) -> Result<Vec<Ed25519PublicJwk>, CpAuthError> {
-        let needs_refresh = {
+        if self.config.jwks_url.is_none() {
+            return Ok(self.jwks_cache.read().await.keys.clone());
+        }
+
+        // Fast path: check cached keys without contending on refresh lock
+        {
             let cache = self.jwks_cache.read().await;
             let has_kid = cache.keys.iter().any(|k| k.kid == kid);
             let expired = cache
                 .fetched_at
                 .map(|t| t.elapsed() >= self.config.jwks_cache_ttl)
                 .unwrap_or(true);
-            (!has_kid || expired) && self.config.jwks_url.is_some()
-        };
-        if needs_refresh {
-            self.refresh_jwks().await
-        } else {
-            Ok(self.jwks_cache.read().await.keys.clone())
+            if has_kid && !expired {
+                return Ok(cache.keys.clone());
+            }
+            // Rate-limit unknown-kid refreshes while cache is still fresh
+            if !has_kid
+                && !expired
+                && cache
+                    .last_refresh_attempt
+                    .map(|t| t.elapsed() < self.config.jwks_unknown_kid_cooldown)
+                    .unwrap_or(false)
+            {
+                return Ok(cache.keys.clone());
+            }
+        }
+
+        // Coalesce concurrent refreshes so only one HTTP fetch runs at a time
+        let _guard = self.refresh_lock.lock().await;
+        {
+            let cache = self.jwks_cache.read().await;
+            let has_kid = cache.keys.iter().any(|k| k.kid == kid);
+            let expired = cache
+                .fetched_at
+                .map(|t| t.elapsed() >= self.config.jwks_cache_ttl)
+                .unwrap_or(true);
+            if has_kid && !expired {
+                return Ok(cache.keys.clone());
+            }
+            if !has_kid
+                && !expired
+                && cache
+                    .last_refresh_attempt
+                    .map(|t| t.elapsed() < self.config.jwks_unknown_kid_cooldown)
+                    .unwrap_or(false)
+            {
+                return Ok(cache.keys.clone());
+            }
+        }
+
+        match self.refresh_jwks().await {
+            Ok(keys) => Ok(keys),
+            Err(err) => {
+                // Bounded stale-if-error fallback: keep verifying already-issued tokens with cached
+                // Ed25519 public keys while control-plane is briefly unreachable (up to jwks_max_stale).
+                let cache = self.jwks_cache.read().await;
+                let within_stale = !cache.keys.is_empty()
+                    && cache
+                        .fetched_at
+                        .map(|t| t.elapsed() <= self.config.jwks_max_stale)
+                        .unwrap_or(false);
+                if within_stale {
+                    tracing::warn!(
+                        error = %err,
+                        max_stale_secs = self.config.jwks_max_stale.as_secs(),
+                        "JWKS refresh failed; serving stale cached keys within jwks_max_stale window"
+                    );
+                    Ok(cache.keys.clone())
+                } else {
+                    Err(err)
+                }
+            }
         }
     }
 
@@ -885,5 +1054,101 @@ mod tests {
         let trusted = verifier.verify_headers(&headers).await.unwrap();
         assert_eq!(trusted.token_type, "trusted_service_header");
         assert!(trusted.is_platform_admin);
+    }
+
+    #[tokio::test]
+    async fn jwks_stale_if_error_fallback_and_unknown_kid_rate_limit() {
+        use axum::routing::get;
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let kp1 = Ed25519Keypair::generate("cp-ed25519-live-1");
+        let kp_unknown = Ed25519Keypair::generate("cp-ed25519-forged-99");
+        let jwk1 = kp1.public_jwk();
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let fetches_c = fetches.clone();
+
+        let app = Router::new().route(
+            "/.well-known/jwks.json",
+            get(move || {
+                let jwk = jwk1.clone();
+                let c = fetches_c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Json(serde_json::json!({ "keys": [jwk] }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let srv = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await
+                .unwrap();
+        });
+
+        let jwks_url = format!("http://{addr}/.well-known/jwks.json");
+        let now = Utc::now().timestamp();
+        let claims = serde_json::json!({
+            "iss": "control-plane",
+            "aud": "filebase",
+            "typ": "cp.cap.filebase",
+            "jti": "fb_stale_1",
+            "sub": "u_alice",
+            "actor_type": "human",
+            "tenant_id": "t_acme",
+            "authz_epoch": 1,
+            "iat": now,
+            "exp": now + 300,
+        });
+        let valid_jwt = kp1.sign_jwt(&claims).unwrap();
+        let unknown_jwt = kp_unknown.sign_jwt(&claims).unwrap();
+
+        let verifier_stale_ok = CpVerifier::new(CpAuthConfig {
+            jwks_url: Some(jwks_url.clone()),
+            expected_issuer: "control-plane".into(),
+            expected_audience: Some("filebase".into()),
+            jwks_cache_ttl: Duration::from_millis(40),
+            jwks_max_stale: Duration::from_secs(60),
+            jwks_unknown_kid_cooldown: Duration::from_secs(30),
+            ..Default::default()
+        });
+        let verifier_stale_short = CpVerifier::new(CpAuthConfig {
+            jwks_url: Some(jwks_url),
+            expected_issuer: "control-plane".into(),
+            expected_audience: Some("filebase".into()),
+            jwks_cache_ttl: Duration::from_millis(20),
+            jwks_max_stale: Duration::from_millis(25),
+            jwks_unknown_kid_cooldown: Duration::from_secs(30),
+            ..Default::default()
+        });
+
+        // Initial warm-up fetches once per verifier
+        assert!(verifier_stale_ok.verify_bearer(&valid_jwt).await.is_ok());
+        assert!(verifier_stale_short.verify_bearer(&valid_jwt).await.is_ok());
+        let fetches_after_warmup = fetches.load(Ordering::SeqCst);
+        assert_eq!(fetches_after_warmup, 2);
+
+        // Unknown kid while cache is fresh MUST be rate-limited (0 extra fetches within cooldown)
+        for _ in 0..3 {
+            let err = verifier_stale_ok.verify_bearer(&unknown_jwt).await.unwrap_err();
+            assert!(matches!(err, CpAuthError::InvalidToken(_)));
+        }
+        assert_eq!(fetches.load(Ordering::SeqCst), fetches_after_warmup);
+
+        // Shut down JWKS server and wait past TTL (and past verifier_stale_short's max_stale)
+        let _ = tx.send(());
+        let _ = srv.await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        // Within jwks_max_stale -> continues verifying valid tokens seamlessly!
+        assert!(verifier_stale_ok.verify_bearer(&valid_jwt).await.is_ok());
+        // Beyond jwks_max_stale -> returns 503 JwksFetch!
+        let err = verifier_stale_short.verify_bearer(&valid_jwt).await.unwrap_err();
+        assert!(matches!(err, CpAuthError::JwksFetch(_)));
     }
 }
